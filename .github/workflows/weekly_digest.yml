@@ -47,6 +47,7 @@ jobs:
           SMTP_USER:     ${{ secrets.SMTP_USER }}
           SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
           DIGEST_TO:     ${{ secrets.DIGEST_TO }}
+          DIGEST_FROM:   ${{ secrets.DIGEST_FROM }}   # e.g. brief@intelarchive.io (optional)
 
       - name: Find the digest on Google Groups
         id: share

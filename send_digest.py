@@ -589,9 +589,11 @@ def send_digest():
 
     smtp_server   = os.environ["SMTP_SERVER"]
     smtp_port     = int(os.environ["SMTP_PORT"])
-    smtp_user     = os.environ["SMTP_USER"]      # ← must be your Gmail address
-    smtp_password = os.environ["SMTP_PASSWORD"]  # ← Gmail app password
+    smtp_user     = os.environ["SMTP_USER"]      # ← SMTP login (SMTP2GO username, or a Gmail address)
+    smtp_password = os.environ["SMTP_PASSWORD"]  # ← SMTP password (or Gmail app password)
     to_address    = os.environ["DIGEST_TO"]      # ← Google Group address
+    # Sender address shown on the digest. Falls back to the SMTP login (the old Gmail setup).
+    from_address  = (os.environ.get("DIGEST_FROM") or "").strip() or smtp_user
 
     today = datetime.now().strftime("%d %B %Y")
     subject = f"IntelArchive Weekly Digest — {count} new item{'s' if count != 1 else ''}"
@@ -601,20 +603,20 @@ def send_digest():
 
     msg = MIMEMultipart("alternative")
     msg["Subject"] = subject
-    msg["From"]    = f"IntelArchive <{smtp_user}>"  # ← shows IntelArchive as sender name
+    msg["From"]    = f"IntelArchive <{from_address}>"  # ← shows IntelArchive as sender name
     msg["To"]      = to_address
     # Set our own Message-ID so we know the Google Groups permalink in advance:
     # https://groups.google.com/d/msgid/<group>/<Message-ID>
-    message_id = make_msgid(domain=smtp_user.split("@")[-1])
+    message_id = make_msgid(domain=from_address.split("@")[-1])
     msg["Message-ID"] = message_id
     msg.attach(MIMEText(html, "html"))
 
     with smtplib.SMTP(smtp_server, smtp_port) as server:
         server.starttls()
         server.login(smtp_user, smtp_password)
-        server.sendmail(smtp_user, to_address, msg.as_string())
+        server.sendmail(from_address, to_address, msg.as_string())
 
-    print(f"Digest sent: {count} new items, {review_count} book reviews to {to_address}")
+    print(f"Digest sent from {from_address}: {count} new items, {review_count} book reviews to {to_address}")
 
     # Hand-off for the Bluesky step in the workflow (not committed to the repo)
     with open("digest_post.json", "w") as f:

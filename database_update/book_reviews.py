@@ -1,4 +1,5 @@
 from pyzotero import zotero
+import time
 import pandas as pd
 
 # === RETRIEVING BOOK REVIEWS FROM ZOTERO LIBRARY ===
@@ -11,15 +12,27 @@ api_key      = None      # Only needed for private libraries/groups
 
 zot = zotero.Zotero(library_id, library_type, api_key) if api_key else zotero.Zotero(library_id, library_type)
 
+
+def with_retries(fetch, attempts=4, wait=30):
+    """Retry temporary Zotero errors (e.g. 502 Bad Gateway) a few times."""
+    for attempt in range(1, attempts + 1):
+        try:
+            return fetch()
+        except Exception as e:
+            if attempt == attempts:
+                raise
+            print(f"Zotero request failed ({type(e).__name__}); retrying in {wait * attempt}s")
+            time.sleep(wait * attempt)
+
 # Parent titles, keyed by item key
-top_items = zot.everything(zot.top())
+top_items = with_retries(lambda: zot.everything(zot.top()))
 titles = {
     item["key"]: item["data"].get("title") or item["data"].get("shortTitle") or ""
     for item in top_items
 }
 
 # All attachments in the library
-attachments = zot.everything(zot.items(itemType="attachment"))
+attachments = with_retries(lambda: zot.everything(zot.items(itemType="attachment")))
 
 rows = []
 for child in attachments:
