@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 HANDOFF_FILE = "digest_post.json"
 FEED_FILE = "feeds/digest.xml"
 MAX_ITEMS = 20
+FEED_TITLE = "IntelArchive Brief"
 
 
 def plural(n, word):
@@ -27,7 +28,8 @@ def summary(info) -> str:
     if info.get("review_count"):
         parts.append(plural(info["review_count"], "book review"))
     what = " and ".join(parts) or "new additions"
-    return (f"This week's IntelArchive digest is out: {what}, "
+    name = f"IntelArchive Brief #{info['issue']}" if info.get("issue") else "IntelArchive Brief"
+    return (f"This week's {name} is out: {what}, "
             f"plus upcoming events and calls for papers.")
 
 
@@ -58,7 +60,8 @@ def linkedin_text(info) -> str:
     if "type_counts" not in info:
         return summary(info)
 
-    lines = [f"📬 IntelArchive Weekly Digest · {info.get('date_display', '')}".rstrip(" ·"), ""]
+    issue = f" · Issue {info['issue']}" if info.get("issue") else ""
+    lines = [f"📬 IntelArchive Brief{issue} · {info.get('date_display', '')}".rstrip(" ·"), ""]
 
     n = info.get("item_count", 0)
     if n:
@@ -88,7 +91,7 @@ def linkedin_text(info) -> str:
         bits = [x for x in (e.get("date"), e.get("organiser")) if x]
         lines += ["", f"📅 Coming up: {short(e['name'])}" + (f" ({', '.join(bits)})" if bits else "")]
 
-    lines += ["", "Plus more events, conferences and calls for papers in the full digest 👇",
+    lines += ["", "Plus more events, conferences and calls for papers in the full Brief 👇",
               "", HASHTAGS]
     return "\n".join(lines)
 
@@ -96,10 +99,10 @@ def linkedin_text(info) -> str:
 def new_feed():
     rss = ET.Element("rss", version="2.0")
     ch = ET.SubElement(rss, "channel")
-    ET.SubElement(ch, "title").text = "IntelArchive Weekly Digest"
+    ET.SubElement(ch, "title").text = FEED_TITLE
     ET.SubElement(ch, "link").text = "https://groups.google.com/g/intelarchive"
     ET.SubElement(ch, "description").text = (
-        "Weekly digest of new publications, book reviews, events and calls for papers "
+        "The IntelArchive Brief: weekly new publications, book reviews, events and calls for papers "
         "in intelligence studies from IntelArchive.")
     ET.SubElement(ch, "language").text = "en-gb"
     return rss
@@ -122,7 +125,8 @@ def main():
 
     now = format_datetime(datetime.now(timezone.utc))
     item = ET.Element("item")
-    ET.SubElement(item, "title").text = info.get("subject", "IntelArchive Weekly Digest")
+    ET.SubElement(item, "title").text = info.get("subject", FEED_TITLE)
+    ch.find("title").text = FEED_TITLE   # keep the feed's own name up to date
     ET.SubElement(item, "link").text = info["link"]
     ET.SubElement(item, "description").text = linkedin_text(info)
     ET.SubElement(item, "guid", isPermaLink="false").text = guid_text

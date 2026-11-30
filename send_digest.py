@@ -6,6 +6,7 @@ from email.utils import make_msgid
 import json
 from datetime import datetime, timedelta
 import os
+import re
 import html as html_lib
 
 BASE_URL = "https://intelligence.streamlit.app"
@@ -313,7 +314,9 @@ def build_events_html(events_df, conferences_df, cfp_df):
 
     return html
 
-def build_html_digest(df, reviews_df=None):
+def build_html_digest(df, reviews_df=None, issue=None):
+    if issue is None:
+        issue = next_issue_number()
     today = datetime.now().strftime("%d %B %Y")
     count = len(df)
     if reviews_df is None:
@@ -414,7 +417,7 @@ def build_html_digest(df, reviews_df=None):
                         <tr>
                             <td style="background-color: #5cb85c; padding: 12px 32px; text-align: left;">
                                 <span style="color: #ffffff; font-family: Arial, sans-serif; font-size: 0.95em; font-weight: bold;">
-                                    Weekly Digest &nbsp;·&nbsp; {today} &nbsp;·&nbsp; {title_bar}
+                                    {DIGEST_NAME} &nbsp;·&nbsp; Issue {issue} &nbsp;·&nbsp; {today} &nbsp;·&nbsp; {title_bar}
                                 </span>
                             </td>
                         </tr>
@@ -551,6 +554,27 @@ def digest_extras(new_items, reviews):
         print(f"Could not add next event to social post: {e}")
     return extras
 
+# ── Issue numbers ───────────────────────────────────────────────────────────
+DIGEST_NAME = "IntelArchive Brief"
+FIRST_ISSUE = 36   # the first IntelArchive Brief (7 December 2026)
+
+def next_issue_number() -> int:
+    """One more than the highest issue in feeds/digest.xml, or FIRST_ISSUE.
+
+    The feed only gets an item when a digest really goes out (not for private
+    test runs), so test sends never use up a number.
+    """
+    try:
+        import xml.etree.ElementTree as ET
+        issues = [int(m.group(1))
+                  for t in ET.parse("feeds/digest.xml").getroot().iter("title")
+                  for m in [re.search(r"Issue\s+(\d+)", t.text or "")] if m]
+        if issues:
+            return max(issues) + 1
+    except Exception as e:
+        print(f"Could not read issue numbers from the feed: {e}")
+    return FIRST_ISSUE
+
 def already_sent_this_week() -> bool:
     """True if this week's digest is already in feeds/digest.xml.
 
@@ -582,7 +606,9 @@ def send_digest():
         print("No new items or book reviews this week. Skipping digest.")
         return
 
-    html = build_html_digest(new_items, reviews)
+    issue = next_issue_number()
+    print(f"This will be {DIGEST_NAME}, Issue {issue}")
+    html = build_html_digest(new_items, reviews, issue=issue)
     if not html:
         print("Nothing to send.")
         return
@@ -596,7 +622,7 @@ def send_digest():
     from_address  = (os.environ.get("DIGEST_FROM") or "").strip() or smtp_user
 
     today = datetime.now().strftime("%d %B %Y")
-    subject = f"IntelArchive Weekly Digest — {count} new item{'s' if count != 1 else ''}"
+    subject = f"{DIGEST_NAME} · Issue {issue} — {count} new item{'s' if count != 1 else ''}"
     if review_count:
         subject += f", {review_count} book review{'s' if review_count != 1 else ''}"
     subject += f" · {today}"
@@ -623,6 +649,7 @@ def send_digest():
         json.dump({
             "message_id": message_id.strip("<>"),
             "subject": subject,
+            "issue": issue,
             "item_count": count,
             "review_count": review_count,
             **digest_extras(new_items, reviews),

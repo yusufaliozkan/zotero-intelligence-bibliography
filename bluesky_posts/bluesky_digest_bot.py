@@ -22,7 +22,7 @@ def plural(n, word):
     return f"{n} {word}{'' if n == 1 else 's'}"
 
 
-def build_text(items: int, reviews: int):
+def build_text(items: int, reviews: int, issue=None):
     """Return (text, link_text). link_text is made clickable via a facet."""
     parts = []
     if items:
@@ -30,8 +30,9 @@ def build_text(items: int, reviews: int):
     if reviews:
         parts.append(plural(reviews, "book review"))
     summary = " and ".join(parts)
-    link_text = "Read the digest"
-    text = (f"📬 This week's IntelArchive digest is out: {summary}, "
+    link_text = "Read this week's Brief"
+    name = f"IntelArchive Brief #{issue}" if issue else "IntelArchive Brief"
+    text = (f"📬 {name} is out: {summary}, "
             f"plus upcoming events and calls for papers.\n\n{link_text} →")
     return text, link_text
 
@@ -67,14 +68,14 @@ def main():
         info = json.load(f)
 
     url = info.get("link") or GROUP_URL
-    text, link_text = build_text(info.get("item_count", 0), info.get("review_count", 0))
+    text, link_text = build_text(info.get("item_count", 0), info.get("review_count", 0), info.get("issue"))
 
     client = Client(base_url="https://bsky.social")
     client.login("intelarchive.io", os.getenv("BLUESKY_PASSWORD"))
     client.send_post(
         text=text,
         facets=link_facet(text, link_text, url),
-        embed=link_card(client, url, info.get("subject", "IntelArchive Weekly Digest"),
+        embed=link_card(client, url, info.get("subject", "IntelArchive Brief"),
                         "New publications, book reviews, events and calls for papers in intelligence studies."),
     )
     print(f"Posted to Bluesky: {text!r} -> {url}")
