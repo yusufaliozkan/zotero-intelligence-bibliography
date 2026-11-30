@@ -63,7 +63,7 @@ def sidebar_content():
             st.write('''
             Join our [mailing list](https://groups.google.com/g/intelarchive) to receive updates about the website.
 
-            Contact [me](https://kcsi.uk/members/yusuf-ozkan).
+            Contact [yusuf@intelarchive.io](mailto:yusuf@intelarchive.io).
 
             Report your technical issues or requests [here](https://github.com/YusufAliOzkan/zotero-intelligence-bibliography/issues).            
             ''')
