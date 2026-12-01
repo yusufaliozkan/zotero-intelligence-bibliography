@@ -78,7 +78,7 @@ image_path = (
 with open(image_path) as f:
     st.image(f.read(), width=200)
 
-st.subheader("Intelligence Studies Database - test", anchor=False)
+st.subheader("Intelligence Studies Database", anchor=False)
 
 cite_today = datetime.date.today().strftime("%d %B %Y")
 intro = f"""
