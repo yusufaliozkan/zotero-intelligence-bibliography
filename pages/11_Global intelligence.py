@@ -839,7 +839,9 @@ with st.spinner('Retrieving data & updating dashboard...'):
                 layers=[scatterplot_layer],
                 initial_view_state=view_state,
                 tooltip={"text": "{Country}\nMentions: {Publications}"},
-                map_style="mapbox://styles/mapbox/light-v9"  # Use a light map style
+                # Free Carto basemap (Mapbox styles need a Mapbox API key, so they showed a blank map)
+                map_provider="carto",
+                map_style=pdk.map_styles.CARTO_LIGHT,
             )
             st.pydeck_chart(chart, use_container_width=True)
             @st.fragment
