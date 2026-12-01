@@ -16,6 +16,23 @@ import plotly.express as px
 from wordcloud import WordCloud
 import matplotlib.pyplot as plt
 
+# ---------------------------------------------------------------------------
+# Cached data files
+# ---------------------------------------------------------------------------
+
+DATA_TTL = 3600  # seconds; the database sync updates these files hourly
+
+@st.cache_data(ttl=DATA_TTL, show_spinner=False)
+def read_data_csv(path: str) -> pd.DataFrame:
+    """Read one of the app's data CSVs at most once an hour, shared by all visitors.
+
+    Streamlit reruns a page on every click; without this the large files
+    (e.g. all_items_duplicated.csv, 15 MB) were re-read from disk every time.
+    Each caller gets its own copy, so changing the result is safe.
+    """
+    return pd.read_csv(path)
+
+
 def author_to_slug(name: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
 
