@@ -1,5 +1,6 @@
 from pyzotero import zotero
 import pandas as pd
+from shared_utils import read_data_csv
 import streamlit as st
 from IPython.display import HTML
 import streamlit.components.v1 as components
@@ -47,8 +48,8 @@ image = 'https://images.pexels.com/photos/315918/pexels-photo-315918.png'
 st.write('<style>div.row-widget.stRadio > div{flex-direction:row;}</style>', unsafe_allow_html=True)
 
 # ### RETRIEVING CITATION COUNT AND OA STATUS FROM OPENALEX
-# df = pd.read_csv('all_items.csv')
-# df_doi = pd.read_csv('all_items.csv')
+# df = read_data_csv('all_items.csv')
+# df_doi = read_data_csv('all_items.csv')
 
 # df_doi = df_doi[['Zotero link', 'DOI']].dropna()
 # df_doi = df_doi.drop(df_doi[df_doi['DOI'] == ''].index)
@@ -423,7 +424,7 @@ else:
                 df = df[df['Include?']==True]
                 df = df.reset_index(drop=True)
 
-                df_db = pd.read_csv('all_items.csv')
+                df_db = read_data_csv('all_items.csv')
                 df_db['Date published'] = pd.to_datetime(df_db['Date published'],utc=True, errors='coerce').dt.tz_convert('Europe/London')
                 df_db['Date published'] = df_db['Date published'].dt.strftime('%Y-%m-%d')
                 df_db['Date published'] = df_db['Date published'].fillna('')

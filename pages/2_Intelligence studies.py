@@ -1,5 +1,6 @@
 from pyzotero import zotero
 import pandas as pd
+from shared_utils import read_data_csv
 import streamlit as st
 from IPython.display import HTML
 import streamlit.components.v1 as components
@@ -55,8 +56,8 @@ with st.spinner('Retrieving data & updating dashboard...'):
     #     return df_collections
     # df_collections = zotero_collections(library_id, library_type)
 
-    df_collections = pd.read_csv('all_items_duplicated.csv')
-    df_book_reviews = pd.read_csv('book_reviews.csv')
+    df_collections = read_data_csv('all_items_duplicated.csv')
+    df_book_reviews = read_data_csv('book_reviews.csv')
     df_br = df_book_reviews.dropna(subset=["parentKey", "url"]).copy()
     reviews_map = df_br.groupby("parentKey")["url"].agg(list).to_dict()
     # df_collections = df_collections[~df_collections['Collection_Name'].str.contains('01.98')]
@@ -348,7 +349,7 @@ with st.spinner('Retrieving data & updating dashboard...'):
             else:
                 with st.expander('**Bibliographic listing**', expanded=True):
                     df_collections['zotero_item_key'] = df_collections['Zotero link'].str.replace('https://www.zotero.org/groups/intelarchive_intelligence_studies_database/items/', '')
-                    df_zotero_id = pd.read_csv('zotero_citation_format.csv')
+                    df_zotero_id = read_data_csv('zotero_citation_format.csv')
                     df_collections = pd.merge(df_collections, df_zotero_id, on='zotero_item_key', how='left')
                     df_zotero_id = df_collections[['zotero_item_key']]
 

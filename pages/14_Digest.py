@@ -1,5 +1,6 @@
 from pyzotero import zotero
 import pandas as pd
+from shared_utils import read_data_csv
 import streamlit as st
 from IPython.display import HTML
 import streamlit.components.v1 as components
@@ -45,7 +46,7 @@ with st.spinner('Preparing digest...'):
 
     sidebar_content()
 
-    df_csv = pd.read_csv(r'all_items.csv', index_col=None)
+    df_csv = read_data_csv('all_items.csv')
     df_csv['Date published'] = (
         df_csv['Date published']
         .str.strip()
