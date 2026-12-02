@@ -19,7 +19,7 @@ global_intelligence = st.Page('pages/11_Global intelligence.py')
 special_collections = st.Page('pages/12_Special collections.py')
 
 events = st.Page('pages/13_Events.py')
-item_monitoring = st.Page('pages/16_Item monitoring.py')
+item_monitoring = st.Page('pages/14_Item monitoring.py')
 
 pg = st.navigation(
     {
