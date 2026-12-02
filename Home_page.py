@@ -30,7 +30,7 @@ from authors_dict import get_df_authors, name_replacements
 from copyright import display_custom_license
 from sidebar_content import sidebar_content, set_page_config
 from format_entry import format_entry
-from smart_search import smart_search, match_label
+from smart_search import smart_search
 from events import evens_conferences
 from format_entry import _resolve_author
 
@@ -3276,17 +3276,18 @@ with tab3:
             sm_types = st.multiselect("Publication type", sorted(df_dedup["Publication type"].dropna().unique()),
                                       key="smart_types", placeholder="Any type")
 
+        items = df_dedup.copy()
+        items["key"] = items["Zotero link"].astype(str).str.rstrip("/").str.split("/").str[-1].str.upper()
+        items = items.drop_duplicates("key")
         try:
             with st.spinner("Searching by meaning..."):
-                hits = smart_search(query.strip(), top_k=max(300, n_results * 3))
+                hits, rare_words = smart_search(query.strip(), items, top_k=max(300, n_results * 3))
         except Exception as e:
             st.error("Smart search isn't available right now. Please try again later, or use the keyword search.")
             print(f"Smart search error: {e}")
             return
 
-        items = df_dedup.copy()
-        items["key"] = items["Zotero link"].astype(str).str.rstrip("/").str.split("/").str[-1].str.upper()
-        results = hits.merge(items.drop_duplicates("key"), on="key", how="inner")
+        results = hits.merge(items, on="key", how="inner")
         if sm_types:
             results = results[results["Publication type"].isin(sm_types)]
         results = results.head(n_results)
@@ -3295,11 +3296,15 @@ with tab3:
             st.info("No matching items found. Try describing the topic differently.")
             return
 
-        st.write(f"**{len(results)}** closest matches, most relevant first.")
+        summary = f"**{len(results)}** closest matches, most relevant first."
+        if rare_words:
+            summary += " Extra weight given to: " + ", ".join(f"*{w.capitalize()}*" for w in rare_words) + "."
+        st.write(summary)
         for i, (_, row) in enumerate(results.iterrows(), 1):
             st.markdown(f"{i}) {format_entry(row, include_citation=True, reviews_map=reviews_map, base_url=BASE_URL)}",
                         unsafe_allow_html=True)
-            st.caption(f"{match_label(row['score'])} · similarity {row['score']:.2f}")
+            if isinstance(row.get("mentions"), list):
+                st.caption("Mentions: " + ", ".join(w.capitalize() for w in row["mentions"]))
 
     smart_search_tab()
 
