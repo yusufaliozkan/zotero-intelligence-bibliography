@@ -2479,8 +2479,6 @@ with tab1:
             for info in evens_conferences():
                 st.write(info)
 
-        with st.expander("Digest", expanded=True):
-            st.write("See our dynamic [digest](https://intelligence.streamlit.app/Digest) for the latest updates!")
 
 # ════════════════════════════════════════════════════════════════════════
 # TAB 2 – DASHBOARD
