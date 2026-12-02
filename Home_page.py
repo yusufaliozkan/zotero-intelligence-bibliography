@@ -23,6 +23,7 @@ import pydeck as pdk
 from countryinfo import CountryInfo
 from streamlit_theme import st_theme
 from st_keyup import st_keyup
+from urllib.parse import urlencode
 import json
 import uuid
 from authors_dict import get_df_authors, name_replacements
@@ -1406,15 +1407,45 @@ with tab1:
                         if st.button("Search guide"):
                             guide("Search guide")
 
-                    def update_search_params():
-                        st.session_state.search_term = st.session_state.search_term_input
+                    # ── Result filters (kept in the URL so filtered searches can be shared) ──
+                    KW_FILTER_KEYS = ["kw_types", "kw_years", "kw_journals", "kw_collections", "kw_cited", "kw_oa"]
+
+                    def keyword_params():
+                        """Search words, report toggle and active filters, as URL parameters."""
                         params = {
                             "search_in": st.session_state.search_in,
                             "query":     st.session_state.search_term,
                         }
                         if st.session_state.get("report_keyword_state", False):
                             params["report"] = "1"
-                        st.query_params.from_dict(params)
+                        if st.session_state.get("kw_types"):
+                            params["f_type"] = list(st.session_state["kw_types"])
+                        if st.session_state.get("kw_journals"):
+                            params["f_journal"] = list(st.session_state["kw_journals"])
+                        if st.session_state.get("kw_collections"):
+                            params["f_col"] = list(st.session_state["kw_collections"])
+                        yr = st.session_state.get("kw_years")
+                        yr_full = st.session_state.get("kw_years_full")
+                        if yr and yr_full and tuple(yr) != tuple(yr_full):
+                            params["f_from"], params["f_to"] = str(yr[0]), str(yr[1])
+                        if st.session_state.get("kw_cited"):
+                            params["f_cited"] = "1"
+                        if st.session_state.get("kw_oa"):
+                            params["f_oa"] = "1"
+                        return params
+
+                    def sync_filter_params():
+                        st.query_params.from_dict(keyword_params())
+
+                    def clear_kw_filters():
+                        for k in KW_FILTER_KEYS:
+                            st.session_state.pop(k, None)
+
+                    def update_search_params():
+                        st.session_state.search_term = st.session_state.search_term_input
+                        clear_kw_filters()   # a new search starts without filters
+                        st.session_state.pop("kw_filters_for", None)
+                        st.query_params.from_dict(keyword_params())
 
                     for k, default in [("search_term",       qp.get("query",     "")),
                                         ("search_in",         qp.get("search_in", "Title")),
@@ -1444,8 +1475,9 @@ with tab1:
                         )
 
                     search_term = st.session_state.search_term.strip()
+                    filter_area = st.container()   # filter row, filled in once results are known
+                    chip_area   = st.container()   # active filters
 
-     
                     if not search_term:
                         st.session_state.pop("report_keyword_state", None)  # ← reset on clear
                         st.info("Please enter a keyword to search in title or abstract.")
@@ -1464,8 +1496,64 @@ with tab1:
                             filtered_df = sort_by_date(filtered_df).sort_values(
                                 ["No date flag", "Date published"], ascending=[True, True])
 
-                        types       = filtered_df["Publication type"].dropna().unique()
-                        collections = filtered_df["Collection_Name"].dropna().unique()
+                        # ── Filter options come from the keyword results ──────────────
+                        types       = sorted(filtered_df["Publication type"].dropna().unique())
+                        collections = sorted(filtered_df["Collection_Name"].dropna().unique())
+                        journals    = sorted({j.strip() for j in filtered_df["Journal"].dropna().astype(str) if j.strip()})
+                        pub_years   = pd.to_numeric(filtered_df["Date published"].astype(str).str[:4], errors="coerce")
+                        min_y = int(pub_years.min()) if pub_years.notna().any() else None
+                        max_y = int(pub_years.max()) if pub_years.notna().any() else None
+                        has_year_range = min_y is not None and min_y < max_y
+
+                        # Set filters from the URL once per search (e.g. a shared link)
+                        if st.session_state.get("kw_filters_for") != search_term:
+                            st.session_state["kw_filters_for"] = search_term
+                            st.session_state["kw_types"]       = [v for v in qp.get_all("f_type") if v in types]
+                            st.session_state["kw_journals"]    = [v for v in qp.get_all("f_journal") if v in journals]
+                            st.session_state["kw_collections"] = [v for v in qp.get_all("f_col") if v in collections]
+                            st.session_state["kw_cited"]       = qp.get("f_cited") == "1"
+                            st.session_state["kw_oa"]          = qp.get("f_oa") == "1"
+                            if has_year_range:
+                                try:
+                                    lo = max(min_y, min(max_y, int(qp.get("f_from", min_y))))
+                                    hi = max(min_y, min(max_y, int(qp.get("f_to", max_y))))
+                                except ValueError:
+                                    lo, hi = min_y, max_y
+                                st.session_state["kw_years"] = (min(lo, hi), max(lo, hi))
+                        if has_year_range:
+                            st.session_state["kw_years_full"] = (min_y, max_y)
+                            yr = st.session_state.get("kw_years")
+                            if not yr or yr[0] < min_y or yr[1] > max_y:
+                                st.session_state["kw_years"] = (min_y, max_y)
+                        else:
+                            st.session_state.pop("kw_years", None)
+                            st.session_state.pop("kw_years_full", None)
+
+                        with filter_area:
+                            f1, f2, f3, f4 = st.columns(4)
+                            with f1:
+                                st.multiselect("Publication type", types, key="kw_types",
+                                               placeholder="Any type", on_change=sync_filter_params)
+                            with f2:
+                                if has_year_range:
+                                    st.slider("Published", min_y, max_y, key="kw_years",
+                                              on_change=sync_filter_params)
+                                else:
+                                    st.caption("Published")
+                                    st.caption(str(min_y) if min_y else "No dates")
+                            with f3:
+                                st.multiselect("Journal", journals, key="kw_journals",
+                                               placeholder="Any journal", on_change=sync_filter_params)
+                            with f4:
+                                st.multiselect("Collection", collections, key="kw_collections",
+                                               format_func=remove_numbers, placeholder="Any collection",
+                                               on_change=sync_filter_params)
+                            g1, g2, _ = st.columns([1, 1, 4])
+                            with g1:
+                                st.checkbox("Cited items only", key="kw_cited", on_change=sync_filter_params)
+                            with g2:
+                                st.checkbox("Open access only", key="kw_oa", on_change=sync_filter_params,
+                                            help="Items with a DOI that OpenAlex lists as open access")
 
                         cs1, cs2, cs3, cs4 = st.columns(4)
                         with cs1:
@@ -1492,22 +1580,82 @@ with tab1:
                                 for i, row in fdc.iterrows():
                                     st.caption(f"{i+1}) [{row['Collection_Name']}]({row['Collection_Link']}) {row['Number_of_Items']} items")
                         with cs4:
-                            with st.popover("Filters and more"):
-                                types2       = st.multiselect("Publication types", types, key="kw_types")
-                                collections2 = st.multiselect("Collection", collections, key="kw_collections")
+                            with st.popover("Sort and view"):
                                 c_dl         = st.container()
                                 display_abstracts = st.checkbox("Display abstracts")
-                                only_cited   = st.checkbox("Show cited items only")
                                 view         = st.radio("View as:", ("Basic list","Table","Bibliography"), horizontal=True)
 
-                        if types2:
-                            filtered_df = filtered_df[filtered_df["Publication type"].isin(types2)]
-                        if collections2:
-                            filtered_df = filtered_df[filtered_df["Collection_Name"].isin(collections2)]
-                        if only_cited:
+                        # ── Apply the filters ────────────────────────────────────────
+                        sel_types = st.session_state.get("kw_types") or []
+                        sel_jour  = st.session_state.get("kw_journals") or []
+                        sel_cols  = st.session_state.get("kw_collections") or []
+                        sel_years = st.session_state.get("kw_years")
+                        if sel_types:
+                            filtered_df = filtered_df[filtered_df["Publication type"].isin(sel_types)]
+                        if sel_jour:
+                            filtered_df = filtered_df[filtered_df["Journal"].astype(str).str.strip().isin(sel_jour)]
+                        if sel_cols:
+                            filtered_df = filtered_df[filtered_df["Collection_Name"].isin(sel_cols)]
+                        years_narrowed = has_year_range and sel_years and tuple(sel_years) != (min_y, max_y)
+                        if years_narrowed:
+                            yrs = pd.to_numeric(filtered_df["Date published"].astype(str).str[:4], errors="coerce")
+                            filtered_df = filtered_df[yrs.between(sel_years[0], sel_years[1])]
+                        if st.session_state.get("kw_cited"):
                             filtered_df = filtered_df[(filtered_df["Citation"].notna()) & (filtered_df["Citation"] != 0)]
+                        if st.session_state.get("kw_oa"):
+                            filtered_df = filtered_df[filtered_df["OA status"] == True]
                         filtered_df = filtered_df.drop_duplicates(subset=["Zotero link"], keep="first")
                         num_items   = len(filtered_df)
+
+                        # ── Active filters as chips (click one to remove it) ─────────
+                        chips = {}
+                        for v in sel_types:
+                            chips[v] = ("kw_types", v)
+                        if years_narrowed:
+                            chips[f"{sel_years[0]}–{sel_years[1]}"] = ("kw_years", None)
+                        for v in sel_jour:
+                            chips[v] = ("kw_journals", v)
+                        for v in sel_cols:
+                            chips[remove_numbers(v)] = ("kw_collections", v)
+                        if st.session_state.get("kw_cited"):
+                            chips["Cited only"] = ("kw_cited", None)
+                        if st.session_state.get("kw_oa"):
+                            chips["Open access only"] = ("kw_oa", None)
+
+                        def remove_chips(chip_key, chip_map):
+                            still_on = set(st.session_state.get(chip_key) or [])
+                            for label, (key, value) in chip_map.items():
+                                if label in still_on:
+                                    continue
+                                if key == "kw_years":
+                                    st.session_state["kw_years"] = tuple(st.session_state["kw_years_full"])
+                                elif value is None:
+                                    st.session_state[key] = False
+                                else:
+                                    st.session_state[key] = [x for x in st.session_state.get(key, []) if x != value]
+                            sync_filter_params()
+
+                        def clear_all_filters():
+                            for key in ("kw_types", "kw_journals", "kw_collections"):
+                                st.session_state[key] = []
+                            st.session_state["kw_cited"] = st.session_state["kw_oa"] = False
+                            if st.session_state.get("kw_years_full"):
+                                st.session_state["kw_years"] = tuple(st.session_state["kw_years_full"])
+                            sync_filter_params()
+
+                        if chips:
+                            with chip_area:
+                                chip_key = "kw_chips_" + str(abs(hash(tuple(chips))))
+                                ch1, ch2 = st.columns([6, 1])
+                                with ch1:
+                                    st.pills(
+                                        f"{num_items} {'result' if num_items == 1 else 'results'} · active filters (click to remove)",
+                                        options=list(chips), default=list(chips), selection_mode="multi",
+                                        key=chip_key, on_change=remove_chips, args=(chip_key, chips),
+                                    )
+                                with ch2:
+                                    st.button("Clear filters", type="tertiary", on_click=clear_all_filters,
+                                              key="kw_clear_filters")
 
                         if num_items:
                             render_metrics(
@@ -1548,17 +1696,9 @@ with tab1:
                             # Update URL without triggering extra rerun by checking against URL directly
                             current_url_report = st.query_params.get("report", "0") == "1"
                             if on != current_url_report:
-                                params = {"search_in": st.session_state.search_in, "query": st.session_state.search_term}
-                                if on:
-                                    params["report"] = "1"
-                                st.query_params.from_dict(params)
+                                st.query_params.from_dict(keyword_params())
 
-                            link = (
-                                f"https://intelligence.streamlit.app/"
-                                f"?search_in={st.session_state.search_in}"
-                                f"&query={st.session_state.search_term.replace(' ', '+')}"
-                                f"{'&report=1' if on else ''}"
-                            )
+                            link = "https://intelligence.streamlit.app/?" + urlencode(keyword_params(), doseq=True)
                             st.caption(f"🔗 Shareable link: [{link}]({link})")
 
                             if on:
@@ -2479,8 +2619,6 @@ with tab1:
             for info in evens_conferences():
                 st.write(info)
 
-        with st.expander("Digest", expanded=True):
-            st.write("See our dynamic [digest](https://intelligence.streamlit.app/Digest) for the latest updates!")
 
 # ════════════════════════════════════════════════════════════════════════
 # TAB 2 – DASHBOARD
