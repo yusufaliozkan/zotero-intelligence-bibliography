@@ -30,6 +30,7 @@ from authors_dict import get_df_authors, name_replacements
 from copyright import display_custom_license
 from sidebar_content import sidebar_content, set_page_config
 from format_entry import format_entry
+from smart_search import smart_search, match_label
 from events import evens_conferences
 from format_entry import _resolve_author
 
@@ -1198,7 +1199,7 @@ with col2:
 
 sidebar_content()
 
-tab1, tab2, tab3 = st.tabs(["📑 Publications", "📊 Dashboard", "💬 Chat"])
+tab1, tab2, tab3 = st.tabs(["📑 Publications", "📊 Dashboard", "🔎 Smart search (beta)"])
 
 # ════════════════════════════════════════════════════════════════════════
 # TAB 1
@@ -3247,158 +3248,60 @@ with tab2:
 
 
 with tab3:
-    st.header("Chat with IntelArchive", anchor=False)
-    st.info("Ask questions about the intelligence studies database. Powered by Claude AI.")
+    st.header("Smart search", anchor=False)
+    st.caption(
+        "Experimental. Describe what you're looking for in plain language. Smart search finds "
+        "items by meaning, so results don't need to contain your exact words. It points you to "
+        "sources; it doesn't write answers. For exact words or names, use the keyword search."
+    )
 
-    # ── API key input ───────────────────────────────────────────────────────
-    with st.expander("🔑 Enter your Claude API key", expanded="user_api_key" not in st.session_state):
-        st.markdown("""
-        To use the chat feature you need a Claude API key from Anthropic.
-        1. Go to [platform.anthropic.com](https://platform.anthropic.com)
-        2. Sign up and add billing credits (minimum $5)
-        3. Go to **API Keys** → **Create Key**
-        4. Paste your key below
-        
-        Your key is stored only in your browser session and never saved anywhere.
-        """)
-        api_key_input = st.text_input(
-            "Claude API key",
-            type="password",
-            placeholder="sk-ant-...",
-            key="api_key_input_field"
+    @st.fragment
+    def smart_search_tab():
+        reviews_map = load_reviews_map()
+        query = st.text_input(
+            "What are you looking for?",
+            key="smart_query",
+            placeholder="Why intelligence agencies fail to warn of surprise attacks",
         )
-        if st.button("Save API key"):
-            if api_key_input.startswith("sk-ant-"):
-                st.session_state["user_api_key"] = api_key_input
-                st.success("API key saved for this session.")
-                st.rerun()
-            else:
-                st.error("Invalid API key format. It should start with 'sk-ant-'")
+        st.caption("Try: *spying on allies* · *recruiting human sources* · "
+                   "*oversight of intelligence agencies after 9/11*")
 
-    if "user_api_key" not in st.session_state:
-        st.warning("Please enter your Claude API key above to use the chat feature.")
+        if not query.strip():
+            return
 
-    else:
-        # ── Everything below only renders when API key is set ───────────────
-        col1, col2 = st.columns([1, 5])
-        with col1:
-            if st.button("🔑 Clear API key"):
-                del st.session_state["user_api_key"]
-                st.rerun()
-        with col2:
-            st.caption("API key active for this session ✓")
+        c1, c2 = st.columns([1, 3])
+        with c1:
+            n_results = st.selectbox("Results", [20, 50, 100], key="smart_n")
+        with c2:
+            sm_types = st.multiselect("Publication type", sorted(df_dedup["Publication type"].dropna().unique()),
+                                      key="smart_types", placeholder="Any type")
 
-        if "chat_messages" not in st.session_state:
-            st.session_state.chat_messages = []
+        try:
+            with st.spinner("Searching by meaning..."):
+                hits = smart_search(query.strip(), top_k=max(300, n_results * 3))
+        except Exception as e:
+            st.error("Smart search isn't available right now. Please try again later, or use the keyword search.")
+            print(f"Smart search error: {e}")
+            return
 
-        for message in st.session_state.chat_messages:
-            with st.chat_message(message["role"]):
-                st.markdown(message["content"])
+        items = df_dedup.copy()
+        items["key"] = items["Zotero link"].astype(str).str.rstrip("/").str.split("/").str[-1].str.upper()
+        results = hits.merge(items.drop_duplicates("key"), on="key", how="inner")
+        if sm_types:
+            results = results[results["Publication type"].isin(sm_types)]
+        results = results.head(n_results)
 
-    if prompt := st.chat_input("Ask a question about the database..."):
-        st.session_state.chat_messages.append({"role": "user", "content": prompt})
-        with st.chat_message("user"):
-            st.markdown(prompt)
+        if results.empty:
+            st.info("No matching items found. Try describing the topic differently.")
+            return
 
-        # Build context from database
-        with st.spinner("Searching database..."):
-            stop_words = {"can", "you", "find", "any", "publications", "containing",
-                        "in", "the", "title", "about", "with", "a", "an", "and",
-                        "or", "is", "are", "what", "who", "how", "many", "show",
-                        "me", "please", "list", "give", "tell", "do", "have",
-                        "has", "been", "that", "this", "for", "of", "to", "did",
-                        "had", "good", "bad", "well", "better", "best", "was",
-                        "were", "there", "their", "its", "his", "her", "our"}
+        st.write(f"**{len(results)}** closest matches, most relevant first.")
+        for i, (_, row) in enumerate(results.iterrows(), 1):
+            st.markdown(f"{i}) {format_entry(row, include_citation=True, reviews_map=reviews_map, base_url=BASE_URL)}",
+                        unsafe_allow_html=True)
+            st.caption(f"{match_label(row['score'])} · similarity {row['score']:.2f}")
 
-            keywords = [
-                w.strip("'\"?,.")
-                for w in prompt.split()
-                if w.lower().strip("'\"?.,") not in stop_words
-                and len(w.strip("'\"?.,")) > 3
-            ]
-
-            if keywords:
-                df_search = df_dedup.copy()
-                df_search["_title"]    = df_search["Title"].fillna("").str.lower()
-                df_search["_abstract"] = df_search["Abstract"].fillna("").str.lower()
-                df_search["_combined"] = df_search["_title"] + " " + df_search["_abstract"]
-
-                # Score each row by how many keywords it matches
-                def score_row(text):
-                    return sum(1 for k in keywords if k.lower() in text)
-
-                df_search["_score"] = df_search["_combined"].apply(score_row)
-
-                # Only keep rows that match at least 2 keywords, sorted by score
-                relevant = df_search[df_search["_score"] >= 2].sort_values(
-                    "_score", ascending=False
-                ).head(30)
-
-                # If nothing matches 2+, fall back to 1 keyword match
-                if relevant.empty:
-                    relevant = df_search[df_search["_score"] >= 1].sort_values(
-                        "_score", ascending=False
-                    ).head(30)
-            else:
-                relevant = pd.DataFrame()
-
-            if relevant.empty:
-                context = f"No publications found matching keywords: {keywords}. Database has {len(df_dedup)} total publications."
-            else:
-                context = f"Found {len(relevant)} relevant publications (ranked by relevance):\n\n"
-                for _, row in relevant.iterrows():
-                    context += f"Title: {row['Title']}\n"
-                    context += f"Authors: {row.get('FirstName2', 'N/A')}\n"
-                    context += f"Date: {row.get('Date published', 'N/A')}\n"
-                    context += f"Type: {row.get('Publication type', 'N/A')}\n"
-                    context += f"Journal/Publisher: {row.get('Journal') or row.get('Publisher', 'N/A')}\n"
-                    abstract = str(row.get('Abstract', ''))
-                    if abstract and abstract != 'nan':
-                        context += f"Abstract: {abstract[:500]}{'...' if len(abstract) > 500 else ''}\n"
-                    context += "\n"
-
-        # Call Claude API
-        with st.chat_message("assistant"):
-            with st.spinner("Thinking..."):
-                try:
-                    import anthropic
-                    client = anthropic.Anthropic(api_key=st.session_state["user_api_key"])
-
-                    response = client.messages.create(
-                        model="claude-haiku-4-5-20251001",
-                        max_tokens=1024,
-                        system="""You are an assistant for IntelArchive, an intelligence studies bibliography database containing over 8,000 publications. 
-                        You will be given database context containing relevant publications found by searching the database.
-                        If publications are provided in the context, list them specifically with their titles and authors.
-                        If the context says publications were found, report them — do not say you cannot find them.
-                        Be specific and always cite exact titles and authors from the context provided.
-                        Do not make up publications or authors not in the context.""",
-                        messages=[
-                            {
-                                "role": "user",
-                                "content": f"""Database context (relevant publications):
-        {context}
-
-        User question: {prompt}"""
-                            }
-                        ]
-                    )
-                    answer = response.content[0].text
-                    st.markdown(answer)
-                    st.session_state.chat_messages.append({"role": "assistant", "content": answer})
-
-                except anthropic.AuthenticationError:
-                    st.error("Invalid API key. Please check your key and try again.")
-                    del st.session_state["user_api_key"]
-                except anthropic.RateLimitError:
-                    st.error("Rate limit reached. Please wait a moment and try again.")
-                except Exception as e:
-                    st.error(f"Error calling Claude API: {e}")
-
-        if st.session_state.chat_messages:
-            if st.button("Clear chat"):
-                st.session_state.chat_messages = []
-                st.rerun()
+    smart_search_tab()
 
 st.write("---")
 with st.expander("Acknowledgements"):
