@@ -1199,7 +1199,77 @@ with col2:
 
 sidebar_content()
 
-tab1, tab2, tab3 = st.tabs(["📑 Publications", "📊 Dashboard", "🔎 Smart search (beta)"])
+# ─────────────────────────────────────────────────────────────────────────────
+# Smart search (beta): shown under "Search" when the Smart search toggle is on
+# ─────────────────────────────────────────────────────────────────────────────
+@st.fragment
+def render_smart_search():
+    reviews_map = load_reviews_map()
+    st.caption(
+        "Experimental. Describe what you're looking for in plain language. Smart search finds "
+        "items by meaning, so results don't need to contain your exact words. It points you to "
+        "sources; it doesn't write answers. For exact words or names, turn Smart search off."
+    )
+    if "smart_query" not in st.session_state:
+        st.session_state["smart_query"] = st.query_params.get("smart_query", "")
+
+    def sync_smart_url():
+        params = {"mode": "smart"}
+        if st.session_state.get("smart_query", "").strip():
+            params["smart_query"] = st.session_state["smart_query"].strip()
+        st.query_params.from_dict(params)
+
+    query = st.text_input(
+        "What are you looking for?",
+        key="smart_query",
+        placeholder="Why intelligence agencies fail to warn of surprise attacks",
+        on_change=sync_smart_url,
+    )
+    st.caption("Try: *spying on allies* · *recruiting human sources* · "
+               "*oversight of intelligence agencies after 9/11*")
+
+    if not query.strip():
+        return
+
+    c1, c2 = st.columns([1, 3])
+    with c1:
+        n_results = st.selectbox("Results", [20, 50, 100], key="smart_n")
+    with c2:
+        sm_types = st.multiselect("Publication type", sorted(df_dedup["Publication type"].dropna().unique()),
+                                  key="smart_types", placeholder="Any type")
+
+    items = df_dedup.copy()
+    items["key"] = items["Zotero link"].astype(str).str.rstrip("/").str.split("/").str[-1].str.upper()
+    items = items.drop_duplicates("key")
+    try:
+        with st.spinner("Searching by meaning..."):
+            hits, rare_words = smart_search(query.strip(), items, top_k=max(300, n_results * 3))
+    except Exception as e:
+        st.error("Smart search isn't available right now. Please try again later, or turn Smart search off.")
+        print(f"Smart search error: {e}")
+        return
+
+    results = hits.merge(items, on="key", how="inner")
+    if sm_types:
+        results = results[results["Publication type"].isin(sm_types)]
+    results = results.head(n_results)
+
+    if results.empty:
+        st.info("No matching items found. Try describing the topic differently.")
+        return
+
+    summary = f"**{len(results)}** closest matches, most relevant first."
+    if rare_words:
+        summary += " Extra weight given to: " + ", ".join(f"*{w.capitalize()}*" for w in rare_words) + "."
+    st.write(summary)
+    for i, (_, row) in enumerate(results.iterrows(), 1):
+        st.markdown(f"{i}) {format_entry(row, include_citation=True, reviews_map=reviews_map, base_url=BASE_URL)}",
+                    unsafe_allow_html=True)
+        if isinstance(row.get("mentions"), list):
+            st.caption("Mentions: " + ", ".join(w.capitalize() for w in row["mentions"]))
+
+
+tab1, tab2 = st.tabs(["📑 Publications", "📊 Dashboard"])
 
 # ════════════════════════════════════════════════════════════════════════
 # TAB 1
@@ -1336,7 +1406,7 @@ with tab1:
             st.write('<style>div.row-widget.stRadio > div{flex-direction:row;}</style>', unsafe_allow_html=True)
 
             OPTION_MAP = {
-                0: "Search keywords",
+                0: "Search",
                 1: "Search author",
                 2: "Search collection",
                 3: "Publication types",
@@ -1356,7 +1426,7 @@ with tab1:
                 default_pill = 4
             elif qp.get("year_from") or qp.get("year_to"):
                 default_pill = 5
-            elif qp.get("query"):
+            elif qp.get("query") or qp.get("mode") == "smart":
                 default_pill = 0
             else:
                 default_pill = 0
@@ -1386,7 +1456,29 @@ with tab1:
                             "col_types", "col_sort", "type_sort",
                             "journal_sort", "year_sort", "cited_sort"]:
                     st.session_state.pop(key, None)
-                st.subheader("Search keywords", anchor=False, divider="blue")
+                st.subheader("Search", anchor=False, divider="blue")
+
+                def on_smart_toggle():
+                    # Each mode keeps its own link: smart search uses mode=smart&smart_query=...
+                    if st.session_state.get("smart_mode"):
+                        params = {"mode": "smart"}
+                        if st.session_state.get("smart_query", "").strip():
+                            params["smart_query"] = st.session_state["smart_query"].strip()
+                        st.query_params.from_dict(params)
+                    else:
+                        st.query_params.clear()
+                        for k in ("search_term", "search_term_input", "search_in"):
+                            st.session_state.pop(k, None)
+
+                if "smart_mode" not in st.session_state:
+                    st.session_state["smart_mode"] = qp.get("mode") == "smart"
+                smart_mode = st.toggle(
+                    "Smart search (beta)",
+                    key="smart_mode",
+                    on_change=on_smart_toggle,
+                    help="Off: search for exact keywords. On: describe what you're looking for "
+                         "in plain language and find items by meaning.",
+                )
 
 
                 @st.fragment
@@ -1737,7 +1829,10 @@ with tab1:
                             state="complete", expanded=True,
                         )
 
-                search_keyword()
+                if smart_mode:
+                    render_smart_search()
+                else:
+                    search_keyword()
 
             # ================================================================
             # 1 – AUTHOR SEARCH
@@ -3246,67 +3341,6 @@ with tab2:
     else:
         st.info("Toggle to see the dashboard!")
 
-
-with tab3:
-    st.header("Smart search", anchor=False)
-    st.caption(
-        "Experimental. Describe what you're looking for in plain language. Smart search finds "
-        "items by meaning, so results don't need to contain your exact words. It points you to "
-        "sources; it doesn't write answers. For exact words or names, use the keyword search."
-    )
-
-    @st.fragment
-    def smart_search_tab():
-        reviews_map = load_reviews_map()
-        query = st.text_input(
-            "What are you looking for?",
-            key="smart_query",
-            placeholder="Why intelligence agencies fail to warn of surprise attacks",
-        )
-        st.caption("Try: *spying on allies* · *recruiting human sources* · "
-                   "*oversight of intelligence agencies after 9/11*")
-
-        if not query.strip():
-            return
-
-        c1, c2 = st.columns([1, 3])
-        with c1:
-            n_results = st.selectbox("Results", [20, 50, 100], key="smart_n")
-        with c2:
-            sm_types = st.multiselect("Publication type", sorted(df_dedup["Publication type"].dropna().unique()),
-                                      key="smart_types", placeholder="Any type")
-
-        items = df_dedup.copy()
-        items["key"] = items["Zotero link"].astype(str).str.rstrip("/").str.split("/").str[-1].str.upper()
-        items = items.drop_duplicates("key")
-        try:
-            with st.spinner("Searching by meaning..."):
-                hits, rare_words = smart_search(query.strip(), items, top_k=max(300, n_results * 3))
-        except Exception as e:
-            st.error("Smart search isn't available right now. Please try again later, or use the keyword search.")
-            print(f"Smart search error: {e}")
-            return
-
-        results = hits.merge(items, on="key", how="inner")
-        if sm_types:
-            results = results[results["Publication type"].isin(sm_types)]
-        results = results.head(n_results)
-
-        if results.empty:
-            st.info("No matching items found. Try describing the topic differently.")
-            return
-
-        summary = f"**{len(results)}** closest matches, most relevant first."
-        if rare_words:
-            summary += " Extra weight given to: " + ", ".join(f"*{w.capitalize()}*" for w in rare_words) + "."
-        st.write(summary)
-        for i, (_, row) in enumerate(results.iterrows(), 1):
-            st.markdown(f"{i}) {format_entry(row, include_citation=True, reviews_map=reviews_map, base_url=BASE_URL)}",
-                        unsafe_allow_html=True)
-            if isinstance(row.get("mentions"), list):
-                st.caption("Mentions: " + ", ".join(w.capitalize() for w in row["mentions"]))
-
-    smart_search_tab()
 
 st.write("---")
 with st.expander("Acknowledgements"):
