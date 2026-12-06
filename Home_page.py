@@ -2719,625 +2719,701 @@ with tab1:
 # ════════════════════════════════════════════════════════════════════════
 # TAB 2 – DASHBOARD
 # ════════════════════════════════════════════════════════════════════════
+# ─────────────────────────────────────────────────────────────────────────────
+# Dashboard: runs as its own fragment, so changing its filters or chart options
+# refreshes only the dashboard, not the whole home page.
+# ─────────────────────────────────────────────────────────────────────────────
+@st.fragment
+def render_dashboard():
+    df_csv = df_dedup.copy().reset_index(drop=True)
+    df_csv["Date published"] = parse_date_column(df_csv["Date published"])
+    df_csv["Date year"]      = df_csv["Date published"].str[:4].fillna("No date")
+    df_collections_2 = df_duplicated.copy()
+    df_collections_2["Date published"] = parse_date_column(df_collections_2["Date published"])
+    df_collections_2["Date year"]      = df_collections_2["Date published"].str[:4].fillna("No date")
+
+    all_years = pd.to_numeric(df_csv["Date year"], errors="coerce").dropna().astype(int)
+    min_y, max_y = int(all_years.min()), int(all_years.max())
+
+    # ── Filters: chosen in a form, applied together, kept until changed ──────
+    # The boxes have fixed keys, so they keep their identity between runs; Apply and
+    # Reset run as callbacks, before the dashboard is drawn.
+    type_options = sorted(df_csv["Publication type"].dropna().unique())
+    collection_options = sorted(df_collections_2["Collection_Name"].dropna().unique())
+    journal_options = (df_csv[df_csv["Publication type"] == "Journal article"]["Journal"]
+                       .dropna().value_counts().index.tolist())
+    saved = st.session_state.get("dash_filters", {})
+
+    # When the boxes are (re)created, e.g. on reopening the dashboard, start them from the applied filters
+    for key, value in (("dash_types", saved.get("types", [])),
+                       ("dash_journals", saved.get("journals", [])),
+                       ("dash_collections", saved.get("collections", [])),
+                       ("dash_years", saved.get("years") or (min_y, max_y))):
+        if key not in st.session_state:
+            st.session_state[key] = value
+    y0, y1 = st.session_state["dash_years"]
+    if not (min_y <= y0 <= y1 <= max_y):
+        st.session_state["dash_years"] = (max(min_y, min(y0, max_y)), min(max_y, max(y1, min_y)))
+
+    def apply_dashboard_filters():
+        years = tuple(st.session_state["dash_years"])
+        st.session_state["dash_filters"] = {k: v for k, v in {
+            "types":       [v for v in st.session_state["dash_types"] if v in type_options],
+            "journals":    [v for v in st.session_state["dash_journals"] if v in journal_options],
+            "collections": [v for v in st.session_state["dash_collections"] if v in collection_options],
+            "years":       years if years != (min_y, max_y) else None,
+        }.items() if v}
+
+    def reset_dashboard_filters():
+        st.session_state.pop("dash_filters", None)
+        st.session_state["dash_types"] = []
+        st.session_state["dash_journals"] = []
+        st.session_state["dash_collections"] = []
+        st.session_state["dash_years"] = (min_y, max_y)
+
+    with st.expander("**Filters**", expanded=bool(saved)):
+        with st.form("dashboard_filters", border=False):
+            fc1, fc2 = st.columns(2)
+            with fc1:
+                st.multiselect("Publication type", type_options, key="dash_types", placeholder="All types")
+                st.multiselect("Journal", journal_options, key="dash_journals", placeholder="All journals")
+            with fc2:
+                st.multiselect("Collection", collection_options, key="dash_collections",
+                               format_func=remove_numbers, placeholder="All collections")
+                st.slider("Publication years", min_y, max_y, key="dash_years")
+            b1, b2, _ = st.columns([1, 1, 5])
+            with b1:
+                st.form_submit_button("Apply filters", type="primary", on_click=apply_dashboard_filters)
+            with b2:
+                st.form_submit_button("Reset", on_click=reset_dashboard_filters)
+
+    f = st.session_state.get("dash_filters", {})
+
+    def apply_filters(df, by_collection_rows):
+        if f.get("types"):
+            df = df[df["Publication type"].isin(f["types"])]
+        if f.get("journals"):
+            df = df[df["Journal"].isin(f["journals"])]
+        if f.get("collections"):
+            if by_collection_rows:
+                df = df[df["Collection_Name"].isin(f["collections"])]
+            else:
+                links = df_collections_2.loc[df_collections_2["Collection_Name"].isin(f["collections"]), "Zotero link"]
+                df = df[df["Zotero link"].isin(set(links))]
+        if f.get("years"):
+            yrs = pd.to_numeric(df["Date year"], errors="coerce")
+            df = df[yrs.between(f["years"][0], f["years"][1])]
+        return df
+
+    df_csv = apply_filters(df_csv, by_collection_rows=False)
+    df_collections_2 = apply_filters(df_collections_2, by_collection_rows=True)
+
+    if f:
+        parts = []
+        if f.get("types"):       parts.append(", ".join(f["types"]))
+        if f.get("collections"): parts.append(", ".join(remove_numbers(c) for c in f["collections"]))
+        if f.get("journals"):    parts.append(", ".join(f["journals"]))
+        if f.get("years"):       parts.append(f"{f['years'][0]}–{f['years'][1]}")
+        st.info(f"Showing **{len(df_csv):,}** items filtered by: " + " · ".join(parts)
+                + ". Country mentions, people and organisations below cover the whole library.")
+    else:
+        st.caption(f"Showing all **{len(df_csv):,}** items.")
+
+    df_year = df_csv["Date year"].value_counts().reset_index()
+    df_year.columns = ["Publication year", "Count"]
+    df_year = df_year[df_year["Publication year"] != "No date"]
+    df_year = df_year.sort_values("Publication year").reset_index(drop=True)
+
+    if not df_csv["Title"].any():
+        st.warning("No data to visualise. Select a correct parameter.")
+    else:
+        # ── Collections ────────────────────────────────────────────
+        st.subheader("Publications by collection", anchor=False, divider="blue")
+
+        @st.fragment
+        def collection_chart():
+            df_col21 = df_collections_2["Collection_Name"].value_counts().reset_index()
+            df_col21.columns = ["Collection_Name","Number_of_Items"]
+
+            col1, col2 = st.columns(2)
+            with col1:
+                colallcol1, colallcol2 = st.columns([2, 3])
+                with colallcol1:
+                    show_legend = st.checkbox("Show legend", key="collection_bar_legend_check")
+                    last_5_col  = st.checkbox("Limit to last 5 years", key="last5yearscollections")
+                    if last_5_col:
+                        df_col21 = df_collections_2[df_collections_2["Date year"] != "No date"].copy()
+                        df_col21["Date year"] = df_col21["Date year"].astype(int)
+                        df_col21 = df_col21[df_col21["Date year"] > (datetime.datetime.now().year - 5)]
+                        df_col21 = df_col21["Collection_Name"].value_counts().reset_index()
+                        df_col21.columns = ["Collection_Name","Number_of_Items"]
+                with colallcol2:
+                    number0 = st.slider("Select a number of collections", 3, len(df_col21), 10, key="slider01")
+                plot = df_col21.head(number0 + 1)
+                plot = plot[plot["Collection_Name"] != "01 Intelligence history"]
+                fig  = px.bar(plot, x="Collection_Name", y="Number_of_Items", color="Collection_Name")
+                fig.update_xaxes(tickangle=-65)
+                fig.update_traces(width=0.6)
+                fig.update_layout(autosize=False, width=600, height=600, showlegend=show_legend,
+                                    title=f"Top {number0} collections in the library")
+                st.plotly_chart(fig, use_container_width=True)
+
+            with col2:
+                colcum1, colcum2, colcum3 = st.columns(3)
+                with colcum1: hide_legend = st.checkbox("Hide legend", key="collection_line_legend_check")
+                with colcum2: last_5_cum  = st.checkbox("Limit to last 5 years", key="last5yearscollectioncummulative")
+                with colcum3: top_5_only  = st.checkbox("Show top 5 collections", key="top5collections")
+
+                df_col22 = df_collections_2.copy()
+                if last_5_cum:
+                    df_col22 = df_col22[df_col22["Date year"] != "No date"].copy()
+                    df_col22["Date year"] = df_col22["Date year"].astype(int)
+                    df_col22 = df_col22[df_col22["Date year"] > (datetime.datetime.now().year - 5)]
+
+                col_counts = df_col22.groupby(["Date year","Collection_Name"]).size().unstack().fillna(0)
+                col_counts = col_counts.reset_index()
+                col_counts.iloc[:, 1:] = col_counts.iloc[:, 1:].cumsum()
+                top_cols   = df_col22["Collection_Name"].value_counts().head(5).index.tolist() if top_5_only \
+                                else df_col22["Collection_Name"].unique().tolist()
+                col_filt   = col_counts[["Date year"] + top_cols]
+                col_filt["Date year"] = pd.to_numeric(col_filt["Date year"], errors="coerce")
+                col_filt   = col_filt.sort_values("Date year")
+                fig = px.line(col_filt, x="Date year", y=top_cols, markers=True,
+                                title="Cumulative changes in collection over years")
+                fig.update_layout(showlegend=not hide_legend)
+                st.plotly_chart(fig, use_container_width=True)
+
+        collection_chart()
+
+        st.divider()
+        st.subheader("Publications by type and year", anchor=False, divider="blue")
+
+        @st.fragment
+        def types_pubyears():
+            df_types   = df_csv["Publication type"].value_counts().reset_index()
+            df_types.columns = ["Publication type","Count"]
+            chart_type = st.radio("Choose visual type", ["Bar chart","Pie chart"], horizontal=True)
+
+            col1, col2 = st.columns(2)
+            with col1:
+                coltype1, coltype2 = st.columns(2)
+                with coltype1:
+                    last_5_types = st.checkbox("Limit to last 5 years", key="last5yearsitemtypes")
+                with coltype2:
+                    log0 = st.checkbox("Show in log scale", key="log0", disabled=(chart_type == "Pie chart"))
+                if last_5_types:
+                    df_csv2 = df_csv[df_csv["Date year"] != "No date"].copy()
+                    df_csv2["Date year"] = df_csv2["Date year"].astype(int)
+                    df_csv2 = df_csv2[df_csv2["Date year"] > (datetime.datetime.now().year - 5)]
+                    df_types = df_csv2["Publication type"].value_counts().reset_index()
+                    df_types.columns = ["Publication type","Count"]
+                if chart_type == "Bar chart":
+                    fig = px.bar(df_types, x="Publication type", y="Count", color="Publication type",
+                                    log_y=log0, title="Item types" + (" (log scale)" if log0 else ""))
+                    fig.update_traces(width=0.6)
+                    fig.update_xaxes(tickangle=-70)
+                    st.plotly_chart(fig, use_container_width=True)
+                else:
+                    fig = px.pie(df_types, values="Count", names="Publication type", title="Item types")
+                    st.plotly_chart(fig, use_container_width=True)
+
+            with col2:
+                coly1, coly2 = st.columns(2)
+                df_year_dash = df_year.copy()
+                df_year_dash["Publication year"] = df_year_dash["Publication year"].astype(int)
+                with coly1:
+                    last_10 = st.checkbox("Limit to last 10 years", value=False)
+                    if last_10:
+                        cur = datetime.datetime.now().year
+                        df_year_dash = df_year_dash[df_year_dash["Publication year"] >= cur - 9]
+                with coly2:
+                    min_yr = int(df_year_dash["Publication year"].min())
+                    max_yr = int(df_year_dash["Publication year"].max())
+                    if min_yr == max_yr:
+                        st.warning(f"All publications are from {min_yr}.")
+                        yr_range = (min_yr, max_yr)
+                    else:
+                        yr_range = st.slider("Publication years:", min_yr, max_yr, (min_yr, max_yr), key="years3")
+                df_year_dash = df_year_dash[(df_year_dash["Publication year"] >= yr_range[0]) &
+                                            (df_year_dash["Publication year"] <= yr_range[1])]
+                if not df_year_dash.empty:
+                    fig = px.bar(df_year_dash, x="Publication year", y="Count",
+                                    title=f"All items by publication year {yr_range[0]}-{yr_range[1]}")
+                    fig.update_xaxes(tickangle=-70, type="category")
+                    st.plotly_chart(fig, use_container_width=True)
+
+        types_pubyears()
+
+        st.divider()
+        st.subheader("Publications by author", anchor=False, divider="blue")
+
+        @st.fragment
+        def author_chart():
+            df_auth  = df_csv.copy()
+            df_auth2 = df_csv.copy()
+            num_authors = st.slider("Select number of authors to display:", 5, 30, 20, key="author2")
+
+            col1, col2 = st.columns(2)
+            with col1:
+                colauth1, colauth2 = st.columns(2)
+                with colauth1:
+                    table_view = st.radio("Choose visual type", ["Bar chart","Table view"], key="author", horizontal=True)
+                with colauth2:
+                    last_5_auth = st.checkbox("Limit to last 5 years", key="last5yearsauthorsall")
+                if last_5_auth:
+                    df_auth = df_csv[df_csv["Date year"] != "No date"].copy()
+                    df_auth["Date year"] = df_auth["Date year"].astype(int)
+                    df_auth = df_auth[df_auth["Date year"] > (datetime.datetime.now().year - 5)]
+                df_auth_exp = df_auth.copy()
+                df_auth_exp["Author_name"] = df_auth_exp["FirstName2"].apply(
+                    lambda x: x.split(", ") if isinstance(x, str) and x else [])
+                df_auth_exp = df_auth_exp.explode("Author_name")
+                df_auth_exp["Author_name"] = df_auth_exp["Author_name"].map(name_replacements).fillna(df_auth_exp["Author_name"])
+                df_auth_exp = df_auth_exp[df_auth_exp["Author_name"] != "nan"]
+                top_auth    = df_auth_exp["Author_name"].value_counts().head(num_authors).reset_index()
+                top_auth.columns = ["Author","Number of Publications"]
+                if table_view == "Bar chart":
+                    fig = px.bar(top_auth, x="Author", y="Number of Publications",
+                                    title=f"Top {num_authors} Authors (all items)")
+                    fig.update_layout(xaxis_tickangle=-45)
+                    st.plotly_chart(fig)
+                else:
+                    st.markdown(f"###### Top {num_authors} Authors (all items)")
+                    st.dataframe(top_auth.rename(columns={"Author":"Author name","Number of Publications":"Publication count"}))
+
+            with col2:
+                colauth11, colauth12 = st.columns(2)
+                with colauth11:
+                    sel_type_auth = st.radio("Select a publication type",
+                                                ["Journal article","Book","Book chapter"], horizontal=True)
+                with colauth12:
+                    last_5_auth2 = st.checkbox("Limit to last 5 years", key="last5yearsauthorsallspecified")
+                df_auth_t = df_csv[df_csv["Publication type"] == sel_type_auth].copy()
+                if last_5_auth2:
+                    df_auth_t = df_auth_t[df_auth_t["Date year"] != "No date"]
+                    df_auth_t["Date year"] = df_auth_t["Date year"].astype(int)
+                    df_auth_t = df_auth_t[df_auth_t["Date year"] > (datetime.datetime.now().year - 5)]
+                if len(df_auth_t):
+                    df_auth_t["Author_name"] = df_auth_t["FirstName2"].apply(
+                        lambda x: x.split(", ") if isinstance(x, str) and x else [])
+                    df_auth_t = df_auth_t.explode("Author_name")
+                    df_auth_t["Author_name"] = df_auth_t["Author_name"].map(name_replacements).fillna(df_auth_t["Author_name"])
+                    df_auth_t = df_auth_t[df_auth_t["Author_name"] != "nan"]
+                    top_t = df_auth_t["Author_name"].value_counts().head(num_authors).reset_index()
+                    top_t.columns = ["Author","Number of Publications"]
+                    if table_view == "Bar chart":
+                        fig = px.bar(top_t, x="Author", y="Number of Publications",
+                                        title=f"Top {num_authors} Authors ({sel_type_auth})")
+                        fig.update_layout(xaxis_tickangle=-45)
+                        st.plotly_chart(fig)
+                    else:
+                        st.markdown(f"###### Top {num_authors} Authors ({sel_type_auth})")
+                        st.dataframe(top_t.rename(columns={"Author":"Author name","Number of Publications":"Publication count"}))
+                else:
+                    st.write("No data to visualize")
+
+            st.markdown("##### Single vs Multiple authored publications",
+                        help="Theses excluded as they are inherently single-authored.")
+            col1, col2 = st.columns([3, 1])
+            with col1:
+                df_auth2["multiple_authors"] = df_auth2["FirstName2"].apply(
+                    lambda x: isinstance(x, str) and "," in x)
+                df_auth3  = df_auth2[df_auth2["Publication type"] != "Thesis"].copy()
+                grouped3  = df_auth3.groupby("Date year")
+                total3    = grouped3.size().reset_index(name="Total Publications")
+                multi3    = grouped3["multiple_authors"].apply(lambda x: (x==True).sum()).reset_index(name="# Multiple Authored Publications")
+                df_multi3 = pd.merge(total3, multi3, on="Date year")
+                df_multi3["# Single Authored Publications"] = df_multi3["Total Publications"] - df_multi3["# Multiple Authored Publications"]
+
+                df_auth2["Date year"] = pd.to_numeric(df_auth2["Date year"], errors="coerce")
+                grouped   = df_auth2.groupby("Date year")
+                total     = grouped.size().reset_index(name="Total Publications")
+                multi     = grouped["multiple_authors"].apply(lambda x: (x==True).sum()).reset_index(name="# Multiple Authored Publications")
+                df_multi  = pd.merge(total, multi, on="Date year")
+                df_multi["# Single Authored Publications"]      = df_multi["Total Publications"] - df_multi["# Multiple Authored Publications"]
+                df_multi["% Multiple Authored Publications"]    = round(df_multi["# Multiple Authored Publications"] / df_multi["Total Publications"], 3) * 100
+                df_multi["% Single Authored Publications"]      = 100 - df_multi["% Multiple Authored Publications"]
+                df_multi  = df_multi[df_multi["Date year"] <= datetime.datetime.now().year]
+                last_20   = df_multi[df_multi["Date year"] >= (df_multi["Date year"].max() - 20)]
+
+                see_number = st.toggle("See number of publications")
+                fig1 = go.Figure()
+                fig1.add_trace(go.Scatter(x=last_20["Date year"], y=last_20["# Multiple Authored Publications"],
+                                            mode="lines+markers", name="# Multiple Authored", line=dict(color="goldenrod")))
+                fig1.add_trace(go.Scatter(x=last_20["Date year"], y=last_20["# Single Authored Publications"],
+                                            mode="lines+markers", name="# Single Authored", line=dict(color="green")))
+                fig1.update_layout(title="# Single vs Multiple Authored Publications",
+                                    xaxis_title="Year", yaxis_title="Number of Publications")
+                fig2 = go.Figure()
+                fig2.add_trace(go.Scatter(x=last_20["Date year"], y=last_20["% Multiple Authored Publications"],
+                                            mode="lines+markers", name="% Multiple Authored", line=dict(color="goldenrod")))
+                fig2.add_trace(go.Scatter(x=last_20["Date year"], y=last_20["% Single Authored Publications"],
+                                            mode="lines+markers", name="% Single Authored", line=dict(color="green")))
+                fig2.update_layout(title="% Single vs Multiple Authored Publications",
+                                    xaxis_title="Publication Year", yaxis_title="% Publications")
+                st.plotly_chart(fig1 if see_number else fig2, use_container_width=True)
+
+            with col2:
+                last_5_pie = st.checkbox("Limit to last 5 years", key="last5yearsauthor")
+                df_pie     = df_multi3.copy()
+                if last_5_pie:
+                    df_pie = df_pie[df_pie["Date year"] >= (df_pie["Date year"].max() - 5)]
+                fig = px.pie(
+                    values=[df_pie["# Multiple Authored Publications"].sum(),
+                            df_pie["# Single Authored Publications"].sum()],
+                    names=["Multiple Authored","Single Authored"],
+                    title="Single vs Multiple Authored Papers",
+                    color_discrete_sequence=["goldenrod","green"],
+                )
+                st.plotly_chart(fig)
+
+        author_chart()
+
+        st.divider()
+        st.subheader("Publishers and Journals", anchor=False, divider="blue")
+        col1, col2 = st.columns(2)
+
+        with col1:
+            @st.fragment
+            def publisher_chart():
+                number  = st.slider("Select a number of publishers", 0, 30, 10)
+                df_pub  = df_csv["Publisher"].value_counts().reset_index()
+                df_pub.columns = ["Publisher","Count"]
+                df_pub  = df_pub.sort_values("Count", ascending=False).head(number)
+                log1    = st.checkbox("Show in log scale", key="log1")
+                leg1    = st.checkbox("Disable legend", key="leg1")
+                tbl_pub = st.checkbox("Table view")
+                if tbl_pub:
+                    st.dataframe(df_pub)
+                elif not df_pub.empty:
+                    fig = px.bar(df_pub, x="Publisher", y="Count", color="Publisher", log_y=log1,
+                                    title=f"Top {number} publishers" + (" (log scale)" if log1 else ""))
+                    fig.update_traces(width=0.6)
+                    fig.update_layout(autosize=False, width=1200, height=700, showlegend=not leg1)
+                    fig.update_xaxes(tickangle=-70)
+                    st.plotly_chart(fig, use_container_width=True)
+            publisher_chart()
+
+        with col2:
+            @st.fragment
+            def journal_chart():
+                number2  = st.slider("Select a number of journals", 0, 30, 10)
+                df_jour  = df_csv[df_csv["Publication type"] == "Journal article"]["Journal"].value_counts().reset_index()
+                df_jour.columns = ["Journal","Count"]
+                df_jour  = df_jour.sort_values("Count", ascending=False).head(number2)
+                log2     = st.checkbox("Show in log scale", key="log2")
+                leg2     = st.checkbox("Disable legend", key="leg2")
+                tbl_jour = st.checkbox("Table view", key="journal")
+                if tbl_jour:
+                    st.dataframe(df_jour)
+                elif not df_jour.empty:
+                    fig = px.bar(df_jour, x="Journal", y="Count", color="Journal", log_y=log2,
+                                    title=f"Top {number2} journals" + (" (log scale)" if log2 else ""))
+                    fig.update_traces(width=0.6)
+                    fig.update_layout(autosize=False, width=1200, height=700, showlegend=not leg2)
+                    fig.update_xaxes(tickangle=-70)
+                    st.plotly_chart(fig, use_container_width=True)
+            journal_chart()
+
+        st.divider()
+        st.subheader("Publications by open access status", anchor=False, divider="blue")
+
+        df_dedup_oa = df_collections_2.drop_duplicates(subset="Zotero link").copy()
+        df_dedup_oa["Date year"] = pd.to_numeric(df_dedup_oa["Date year"], errors="coerce")
+        df_dedup_v2 = df_dedup_oa.dropna(subset=["OA status"]).copy()
+        df_dedup_v2["Citation status"] = df_dedup_v2["Citation"].apply(
+            lambda x: False if pd.isna(x) or x == 0 else True)
+        filtered_oa  = df_dedup_v2[(df_dedup_v2["Citation status"]) & (df_dedup_v2["OA status"] == True)]
+        filtered_oa2 = df_dedup_v2[df_dedup_v2["Citation status"]]
+        df_cited_oa  = filtered_oa.groupby("Date year")["OA status"].count().reset_index()
+        df_cited_oa.columns = ["Date year","Cited OA papers"]
+
+        @st.fragment
+        def oa_charts():
+            df_cited_p = filtered_oa2.groupby("Date year")["OA status"].count().reset_index()
+            df_cited_p.columns = ["Date year","Cited papers"]
+            df_cited_p = pd.merge(df_cited_p, df_cited_oa, on="Date year", how="left")
+            df_cited_p["Cited OA papers"]     = df_cited_p["Cited OA papers"].fillna(0)
+            df_cited_p["Cited non-OA papers"] = df_cited_p["Cited papers"] - df_cited_p["Cited OA papers"]
+            df_cited_p["%Cited OA papers"]     = round(df_cited_p["Cited OA papers"] / df_cited_p["Cited papers"], 3) * 100
+            df_cited_p["%Cited non-OA papers"] = 100 - df_cited_p["%Cited OA papers"]
+
+            grouped_oa = df_dedup_v2.groupby("Date year")
+            total_oa   = grouped_oa.size().reset_index(name="Total Publications")
+            open_oa    = grouped_oa["OA status"].apply(lambda x: (x==True).sum()).reset_index(name="#OA Publications")
+            df_oa_time = pd.merge(total_oa, open_oa, on="Date year")
+            df_oa_time["#Non-OA Publications"]    = df_oa_time["Total Publications"] - df_oa_time["#OA Publications"]
+            df_oa_time["OA publication ratio"]    = round(df_oa_time["#OA Publications"] / df_oa_time["Total Publications"], 3) * 100
+            df_oa_time["Non-OA publication ratio"] = 100 - df_oa_time["OA publication ratio"]
+            df_oa_time = pd.merge(df_oa_time, df_cited_p, on="Date year")
+
+            col1, col2 = st.columns([3, 1])
+            with col1:
+                last_20_oa = df_oa_time[df_oa_time["Date year"] >= (df_oa_time["Date year"].max() - 20)]
+                cit_ratio  = st.checkbox("Add citation ratio")
+                fig = px.bar(last_20_oa, x="Date year",
+                                y=["OA publication ratio","Non-OA publication ratio"],
+                                title="Open Access Publications Ratio (last 20 years)",
+                                color_discrete_map={"OA publication ratio":"green","Non-OA publication ratio":"#D3D3D3"},
+                                barmode="stack",
+                                hover_data=["#OA Publications","#Non-OA Publications"])
+                if cit_ratio:
+                    fig.add_scatter(x=last_20_oa["Date year"], y=last_20_oa["%Cited OA papers"],
+                                    mode="lines+markers", name="%Cited OA", line=dict(color="blue"))
+                    fig.add_scatter(x=last_20_oa["Date year"], y=last_20_oa["%Cited non-OA papers"],
+                                    mode="lines+markers", name="%Cited non-OA", line=dict(color="red"))
+                st.plotly_chart(fig, use_container_width=True)
+
+            with col2:
+                last_5_oa  = st.checkbox("Limit to last 5 years", key="last5years0")
+                df_pie_oa  = df_oa_time[df_oa_time["Date year"] >= (df_oa_time["Date year"].max() - 5)] if last_5_oa else df_oa_time
+                fig = px.pie(
+                    values=[df_pie_oa["#OA Publications"].sum(), df_pie_oa["#Non-OA Publications"].sum()],
+                    names=["OA Publications","Non-OA Publications"],
+                    title="OA vs Non-OA" + (" (last 5 years)" if last_5_oa else " (all items)"),
+                    color_discrete_sequence=["green","#D3D3D3"],
+                )
+                st.plotly_chart(fig)
+
+        oa_charts()
+
+        st.divider()
+        st.subheader("Publications by citation status", anchor=False, divider="blue")
+
+        @st.fragment
+        def cited_status_charts():
+            df_cit_sum  = df_dedup_v2.groupby("Date year")["Citation"].sum().reset_index()
+            grouped_cit = df_dedup_v2.groupby("Date year")
+            total_cit   = grouped_cit.size().reset_index(name="Total Publications")
+            cited_cit   = grouped_cit["Citation status"].apply(lambda x: (x==True).sum()).reset_index(name="Cited Publications")
+            df_cit_time = pd.merge(total_cit, cited_cit, on="Date year")
+            df_cit_time = pd.merge(df_cit_time, df_cit_sum, on="Date year")
+            df_cit_time["Non-cited Publications"]  = df_cit_time["Total Publications"] - df_cit_time["Cited Publications"]
+            df_cit_time["%Cited Publications"]     = round(df_cit_time["Cited Publications"] / df_cit_time["Total Publications"], 3) * 100
+            df_cit_time["%Non-Cited Publications"] = 100 - df_cit_time["%Cited Publications"]
+
+            col1, col2 = st.columns(2)
+            with col1:
+                last_20_cit = df_cit_time[df_cit_time["Date year"] >= (df_cit_time["Date year"].max() - 20)]
+                add_count   = st.checkbox("Add citation count")
+                fig = go.Figure()
+                fig.add_trace(go.Bar(x=last_20_cit["Date year"], y=last_20_cit["%Cited Publications"],
+                                        name="%Cited", marker_color="#17becf"))
+                fig.add_trace(go.Bar(x=last_20_cit["Date year"], y=last_20_cit["%Non-Cited Publications"],
+                                        name="%Non-Cited", marker_color="#D3D3D3"))
+                if add_count:
+                    fig.add_trace(go.Scatter(x=last_20_cit["Date year"], y=last_20_cit["Citation"],
+                                                name="#Citations", mode="lines+markers",
+                                                marker=dict(color="green"), yaxis="y2"))
+                fig.update_layout(
+                    title="Cited papers ratio (last 20 Years)",
+                    barmode="stack",
+                    yaxis2=dict(title="#Citations", overlaying="y", side="right") if add_count else {},
+                )
+                st.plotly_chart(fig, use_container_width=True)
+
+                last_5_cit = st.checkbox("Limit to last 5 years", key="last5years1")
+                df_pie_cit = df_cit_time[df_cit_time["Date year"] >= (df_cit_time["Date year"].max() - 5)] if last_5_cit else df_cit_time
+                fig = px.pie(
+                    values=[df_pie_cit["Cited Publications"].sum(), df_pie_cit["Non-cited Publications"].sum()],
+                    names=["Cited","Non-cited"],
+                    title="Cited vs Non-cited" + (" (last 5 years)" if last_5_cit else " (all items)"),
+                    color_discrete_sequence=["green","#D3D3D3"],
+                )
+                st.plotly_chart(fig)
+
+            with col2:
+                df_oa_cit  = filtered_oa.groupby("Date year")["Citation"].sum().reset_index()
+                df_oa_cit.columns = ["Date year","#Citations (OA papers)"]
+                df_all_cit = filtered_oa2.groupby("Date year")["Citation"].sum().reset_index()
+                df_all_cit.columns = ["Date year","#Citations (all)"]
+                df_cit_oa  = pd.merge(df_all_cit, df_oa_cit, on="Date year", how="left")
+                df_cit_oa["#Citations (OA papers)"].fillna(0, inplace=True)
+                df_cit_oa["#Citations (non-OA papers)"]       = df_cit_oa["#Citations (all)"] - df_cit_oa["#Citations (OA papers)"]
+                df_cit_oa["%Citation count (OA papers)"]      = round(df_cit_oa["#Citations (OA papers)"] / df_cit_oa["#Citations (all)"], 3) * 100
+                df_cit_oa["%Citation count (non-OA papers)"]  = 100 - df_cit_oa["%Citation count (OA papers)"]
+
+                last_20_coa = df_cit_oa[df_cit_oa["Date year"] >= (df_cit_oa["Date year"].max() - 20)]
+                line_show   = st.toggle("Citation count graph")
+                if line_show:
+                    fig = go.Figure()
+                    fig.add_trace(go.Scatter(x=last_20_coa["Date year"], y=last_20_coa["#Citations (OA papers)"],
+                                                mode="lines+markers", name="#Citations (OA)", line=dict(color="goldenrod")))
+                    fig.add_trace(go.Scatter(x=last_20_coa["Date year"], y=last_20_coa["#Citations (non-OA papers)"],
+                                                mode="lines+markers", name="#Citations (non-OA)", line=dict(color="#D3D3D3")))
+                    fig.update_layout(title="Citation Counts OA vs non-OA (last 20 Years)")
+                    st.plotly_chart(fig, use_container_width=True)
+                else:
+                    fig = px.bar(last_20_coa, x="Date year",
+                                    y=["%Citation count (OA papers)","%Citation count (non-OA papers)"],
+                                    title="OA vs non-OA Citation Count Ratio (last 20 Years)",
+                                    color_discrete_map={"%Citation count (OA papers)":"goldenrod",
+                                                        "%Citation count (non-OA papers)":"#D3D3D3"},
+                                    barmode="stack",
+                                    hover_data=["#Citations (OA papers)","#Citations (non-OA papers)"])
+                    st.plotly_chart(fig, use_container_width=True)
+
+                last_5_coa = st.checkbox("Limit to last 5 years", key="last5years2")
+                df_pie_coa = df_cit_oa[df_cit_oa["Date year"] >= (df_cit_oa["Date year"].max() - 5)] if last_5_coa else df_cit_oa
+                fig = px.pie(
+                    values=[df_pie_coa["#Citations (OA papers)"].sum(), df_pie_coa["#Citations (non-OA papers)"].sum()],
+                    names=["#Citations (OA)","#Citations (non-OA)"],
+                    title="OA vs non-OA citations" + (" (last 5 years)" if last_5_coa else " (all items)"),
+                    color_discrete_sequence=["#D3D3D3","goldenrod"],
+                )
+                st.plotly_chart(fig)
+
+        cited_status_charts()
+
+        @st.fragment
+        def geo_ner_wordcloud_section():
+            st.divider()
+            st.subheader("Country mentions in titles", anchor=False, divider="blue")
+            df_countries = pd.read_csv("countries.csv")
+            df_countries["Country"] = df_countries["Country"].replace("UK", "United Kingdom")
+            df_countries = df_countries.groupby("Country", as_index=False).sum()
+
+            @st.cache_data
+            def get_coordinates(country_name):
+                try:
+                    return CountryInfo(country_name).info().get("latlng", (None, None))
+                except KeyError:
+                    return None, None
+
+            @st.cache_data
+            def load_ner_csvs():
+                return pd.read_csv("gpe.csv"), pd.read_csv("person.csv"), pd.read_csv("org.csv")
+
+            df_countries[["Latitude", "Longitude"]] = df_countries["Country"].apply(
+                lambda x: pd.Series(get_coordinates(x))
+            )
+            df_countries["size"] = df_countries["Count"] * 500 + 100000
+            df_countries = df_countries.dropna(subset=["Latitude", "Longitude"])
+            df_countries = df_countries.sort_values("Count", ascending=False).reset_index(drop=True)
+            df_countries = df_countries.rename(columns={"Count": "# Mentions"})
+
+            chart = pdk.Deck(
+                layers=[pdk.Layer(
+                    "ScatterplotLayer",
+                    data=df_countries,
+                    get_position=["Longitude", "Latitude"],
+                    get_radius="size",
+                    get_fill_color="[255, 140, 0, 160]",
+                    pickable=True,
+                    auto_highlight=True,
+                    id="country-mentions-layer",
+                )],
+                initial_view_state=pdk.ViewState(latitude=20, longitude=0, zoom=1, pitch=30),
+                tooltip={"text": "{Country}\nMentions: {# Mentions}"},
+                map_style="light",
+                height=800,
+            )
+
+            col1, col2 = st.columns([8, 3])
+            with col1:
+                st.pydeck_chart(chart, use_container_width=True)
+            with col2:
+                st.dataframe(df_countries[["Country", "# Mentions"]], height=600, hide_index=True, use_container_width=True)
+
+            st.divider()
+            st.subheader("Locations, People, and Organisations", anchor=False, divider="blue")
+            st.info("Named Entity Recognition (NER) retrieves locations, people, and organisations from titles and abstracts. [What is NER?](https://medium.com/mysuperai/what-is-named-entity-recognition-ner-and-how-can-i-use-it-2b68cf6f545d)")
+
+            col1, col2, col3 = st.columns(3)
+            gpe, per, org = load_ner_csvs()
+            with col1:
+                st.plotly_chart(px.bar(gpe.head(15), x="GPE", y="count", height=600,
+                                        title="Top 15 locations").update_xaxes(tickangle=-65), use_container_width=True)
+            with col2:
+                st.plotly_chart(px.bar(per.head(15), x="PERSON", y="count", height=600,
+                                        title="Top 15 persons").update_xaxes(tickangle=-65), use_container_width=True)
+            with col3:
+                st.plotly_chart(px.bar(org.head(15), x="ORG", y="count", height=600,
+                                        title="Top 15 organisations").update_xaxes(tickangle=-65), use_container_width=True)
+
+        geo_ner_wordcloud_section()
+
+        @st.fragment
+        def wordcloud_section():
+            # Drawn only on request: building a word cloud is the slowest part of the dashboard.
+            st.divider()
+            st.subheader("Wordcloud", anchor=False, divider="blue")
+            wordcloud_opt = st.radio(
+                "Show a word cloud of:",
+                ("Don't show", "Titles", "Abstracts"),
+                horizontal=True,
+                key="dash_wordcloud",
+                help="Word clouds take a few seconds to draw, so they are off by default.",
+            )
+            if wordcloud_opt == "Don't show":
+                st.caption("Choose Titles or Abstracts to draw a word cloud of the items shown above.")
+                return
+            df_wc = df_csv.copy()
+            if wordcloud_opt == "Abstracts":
+                df_wc = df_wc.dropna(subset=["Abstract"])
+                st.warning(f"Not all items have an abstract. Items with an abstract: {len(df_wc)}.")
+                df_wc["Title"] = df_wc["Abstract"].astype(str)
+            with st.spinner("Drawing the word cloud..."):
+                render_wordcloud(df_wc, title=f"Top words in {wordcloud_opt.lower()}")
+
+        wordcloud_section()
+
+    st.divider()
+    st.subheader("Item inclusion history", anchor=False, divider="blue")
+
+    @st.fragment
+    def fragment_item_inclusion():
+        st.write("This part shows the number of items added to the bibliography over time.")
+        df_inc = df_dedup.copy()
+        df_inc["Date added"] = pd.to_datetime(df_inc["Date added"])
+        time_interval = st.selectbox("Select time interval:", ["Yearly","Monthly"])
+        col11, col12 = st.columns(2)
+
+        df_inc["YearMonth"] = df_inc["Date added"].dt.to_period("M").astype(str)
+        monthly_inc = df_inc.groupby("YearMonth").size().rename("Number of items added")
+
+        with col11:
+            if time_interval == "Yearly":
+                df_inc["Year"] = df_inc["Date added"].dt.to_period("Y").astype(str)
+                yearly_inc = df_inc.groupby("Year").size().rename("Number of items added")
+                bar = (alt.Chart(yearly_inc.reset_index())
+                        .mark_bar()
+                        .encode(x="Year", y="Number of items added", tooltip=["Year","Number of items added"])
+                        .properties(width=600, title="Number of Items Added per Year"))
+                st.altair_chart(bar, use_container_width=True)
+            else:
+                bar = (alt.Chart(monthly_inc.reset_index())
+                        .mark_bar()
+                        .encode(x="YearMonth", y="Number of items added", tooltip=["YearMonth","Number of items added"])
+                        .properties(width=600, title="Number of Items Added per Month"))
+                st.altair_chart(bar, use_container_width=True)
+
+        with col12:
+            if time_interval == "Monthly":
+                cum = monthly_inc.cumsum()
+                line = (alt.Chart(pd.DataFrame({"YearMonth": cum.index, "Cumulative": cum}))
+                        .mark_line()
+                        .encode(x="YearMonth", y="Cumulative", tooltip=["YearMonth","Cumulative"])
+                        .properties(width=600, title="Cumulative Number of Items Added"))
+                st.altair_chart(line, use_container_width=True)
+            else:
+                yearly_inc = df_inc.groupby("Year").size().rename("Number of items added")
+                cum_y = yearly_inc.cumsum()
+                line = (alt.Chart(pd.DataFrame({"Year": cum_y.index, "Cumulative": cum_y}))
+                        .mark_line()
+                        .encode(x="Year", y="Cumulative", tooltip=["Year","Cumulative"])
+                        .properties(width=600, title="Cumulative Number of Items Added"))
+                st.altair_chart(line, use_container_width=True)
+
+    fragment_item_inclusion()
+
+
 with tab2:
     st.header("Dashboard", anchor=False)
     on_main_dashboard = st.toggle(":material/dashboard: Display dashboard")
 
     if on_main_dashboard:
-        df_csv           = df_duplicated.copy()
-        df_collections_2 = df_csv.copy()
-        df_csv           = df_dedup.copy().reset_index(drop=True)
-
-        df_csv["Date published"] = parse_date_column(df_csv["Date published"])
-        df_csv["Date year"]      = df_csv["Date published"].str[:4].fillna("No date")
-
-        df_year = df_csv["Date year"].value_counts().reset_index()
-        df_year.columns = ["Publication year","Count"]
-        df_year.drop(df_year[df_year["Publication year"] == "No date"].index, inplace=True)
-        df_year = df_year.sort_values("Publication year").reset_index(drop=True)
-        max_y   = int(df_year["Publication year"].max())
-        min_y   = int(df_year["Publication year"].min())
-
-        df_collections_2["Date published"] = parse_date_column(df_collections_2["Date published"])
-        df_collections_2["Date year"]      = df_collections_2["Date published"].str[:4].fillna("No date")
-
-        with st.expander("**Select filters**", expanded=False):
-            types = st.multiselect("Publication type",
-                                    df_csv["Publication type"].unique(),
-                                    df_csv["Publication type"].unique())
-            df_journals_dash = df_dedup[df_dedup["Publication type"] == "Journal article"]
-            journals_dash    = st.multiselect("Select a journal",
-                                                df_journals_dash["Journal"].value_counts().index.tolist(),
-                                                key="big_dashboard_journals")
-            years = st.slider("Publication years between:", min_y, max_y + 1, (min_y, max_y + 1), key="years2")
-
-            if st.button("Update dashboard"):
-                df_csv = df_csv[df_csv["Publication type"].isin(types)]
-                if journals_dash:
-                    df_csv = df_csv[df_csv["Journal"].isin(journals_dash)]
-                df_csv = df_csv[df_csv["Date year"] != "No date"]
-                df_csv = df_csv[(df_csv["Date year"].astype(int) >= years[0]) &
-                                (df_csv["Date year"].astype(int) < years[1])]
-                df_year = df_csv["Date year"].value_counts().reset_index()
-                df_year.columns = ["Publication year","Count"]
-                df_year.drop(df_year[df_year["Publication year"] == "No date"].index, inplace=True)
-                df_year = df_year.sort_values("Publication year").reset_index(drop=True)
-
-                df_collections_2 = df_collections_2[df_collections_2["Publication type"].isin(types)]
-                if journals_dash:
-                    df_collections_2 = df_collections_2[df_collections_2["Journal"].isin(journals_dash)]
-                df_collections_2 = df_collections_2[df_collections_2["Date year"] != "No date"]
-                df_collections_2 = df_collections_2[
-                    (df_collections_2["Date year"].astype(int) >= years[0]) &
-                    (df_collections_2["Date year"].astype(int) < years[1])
-                ]
-
-        if not df_csv["Title"].any():
-            st.warning("No data to visualise. Select a correct parameter.")
-        else:
-            # ── Collections ────────────────────────────────────────────
-            st.subheader("Publications by collection", anchor=False, divider="blue")
-
-            @st.fragment
-            def collection_chart():
-                df_col21 = df_collections_2["Collection_Name"].value_counts().reset_index()
-                df_col21.columns = ["Collection_Name","Number_of_Items"]
-
-                col1, col2 = st.columns(2)
-                with col1:
-                    colallcol1, colallcol2 = st.columns([2, 3])
-                    with colallcol1:
-                        show_legend = st.checkbox("Show legend", key="collection_bar_legend_check")
-                        last_5_col  = st.checkbox("Limit to last 5 years", key="last5yearscollections")
-                        if last_5_col:
-                            df_col21 = df_collections_2[df_collections_2["Date year"] != "No date"].copy()
-                            df_col21["Date year"] = df_col21["Date year"].astype(int)
-                            df_col21 = df_col21[df_col21["Date year"] > (datetime.datetime.now().year - 5)]
-                            df_col21 = df_col21["Collection_Name"].value_counts().reset_index()
-                            df_col21.columns = ["Collection_Name","Number_of_Items"]
-                    with colallcol2:
-                        number0 = st.slider("Select a number of collections", 3, len(df_col21), 10, key="slider01")
-                    plot = df_col21.head(number0 + 1)
-                    plot = plot[plot["Collection_Name"] != "01 Intelligence history"]
-                    fig  = px.bar(plot, x="Collection_Name", y="Number_of_Items", color="Collection_Name")
-                    fig.update_xaxes(tickangle=-65)
-                    fig.update_traces(width=0.6)
-                    fig.update_layout(autosize=False, width=600, height=600, showlegend=show_legend,
-                                        title=f"Top {number0} collections in the library")
-                    st.plotly_chart(fig, use_container_width=True)
-
-                with col2:
-                    colcum1, colcum2, colcum3 = st.columns(3)
-                    with colcum1: hide_legend = st.checkbox("Hide legend", key="collection_line_legend_check")
-                    with colcum2: last_5_cum  = st.checkbox("Limit to last 5 years", key="last5yearscollectioncummulative")
-                    with colcum3: top_5_only  = st.checkbox("Show top 5 collections", key="top5collections")
-
-                    df_col22 = df_collections_2.copy()
-                    if last_5_cum:
-                        df_col22 = df_col22[df_col22["Date year"] != "No date"].copy()
-                        df_col22["Date year"] = df_col22["Date year"].astype(int)
-                        df_col22 = df_col22[df_col22["Date year"] > (datetime.datetime.now().year - 5)]
-
-                    col_counts = df_col22.groupby(["Date year","Collection_Name"]).size().unstack().fillna(0)
-                    col_counts = col_counts.reset_index()
-                    col_counts.iloc[:, 1:] = col_counts.iloc[:, 1:].cumsum()
-                    top_cols   = df_col22["Collection_Name"].value_counts().head(5).index.tolist() if top_5_only \
-                                    else df_col22["Collection_Name"].unique().tolist()
-                    col_filt   = col_counts[["Date year"] + top_cols]
-                    col_filt["Date year"] = pd.to_numeric(col_filt["Date year"], errors="coerce")
-                    col_filt   = col_filt.sort_values("Date year")
-                    fig = px.line(col_filt, x="Date year", y=top_cols, markers=True,
-                                    title="Cumulative changes in collection over years")
-                    fig.update_layout(showlegend=not hide_legend)
-                    st.plotly_chart(fig, use_container_width=True)
-
-            collection_chart()
-
-            st.divider()
-            st.subheader("Publications by type and year", anchor=False, divider="blue")
-
-            @st.fragment
-            def types_pubyears():
-                df_types   = df_csv["Publication type"].value_counts().reset_index()
-                df_types.columns = ["Publication type","Count"]
-                chart_type = st.radio("Choose visual type", ["Bar chart","Pie chart"], horizontal=True)
-
-                col1, col2 = st.columns(2)
-                with col1:
-                    coltype1, coltype2 = st.columns(2)
-                    with coltype1:
-                        last_5_types = st.checkbox("Limit to last 5 years", key="last5yearsitemtypes")
-                    with coltype2:
-                        log0 = st.checkbox("Show in log scale", key="log0", disabled=(chart_type == "Pie chart"))
-                    if last_5_types:
-                        df_csv2 = df_csv[df_csv["Date year"] != "No date"].copy()
-                        df_csv2["Date year"] = df_csv2["Date year"].astype(int)
-                        df_csv2 = df_csv2[df_csv2["Date year"] > (datetime.datetime.now().year - 5)]
-                        df_types = df_csv2["Publication type"].value_counts().reset_index()
-                        df_types.columns = ["Publication type","Count"]
-                    if chart_type == "Bar chart":
-                        fig = px.bar(df_types, x="Publication type", y="Count", color="Publication type",
-                                        log_y=log0, title="Item types" + (" (log scale)" if log0 else ""))
-                        fig.update_traces(width=0.6)
-                        fig.update_xaxes(tickangle=-70)
-                        st.plotly_chart(fig, use_container_width=True)
-                    else:
-                        fig = px.pie(df_types, values="Count", names="Publication type", title="Item types")
-                        st.plotly_chart(fig, use_container_width=True)
-
-                with col2:
-                    coly1, coly2 = st.columns(2)
-                    df_year_dash = df_year.copy()
-                    df_year_dash["Publication year"] = df_year_dash["Publication year"].astype(int)
-                    with coly1:
-                        last_10 = st.checkbox("Limit to last 10 years", value=False)
-                        if last_10:
-                            cur = datetime.datetime.now().year
-                            df_year_dash = df_year_dash[df_year_dash["Publication year"] >= cur - 9]
-                    with coly2:
-                        min_yr = int(df_year_dash["Publication year"].min())
-                        max_yr = int(df_year_dash["Publication year"].max())
-                        if min_yr == max_yr:
-                            st.warning(f"All publications are from {min_yr}.")
-                            yr_range = (min_yr, max_yr)
-                        else:
-                            yr_range = st.slider("Publication years:", min_yr, max_yr, (min_yr, max_yr), key="years3")
-                    df_year_dash = df_year_dash[(df_year_dash["Publication year"] >= yr_range[0]) &
-                                                (df_year_dash["Publication year"] <= yr_range[1])]
-                    if not df_year_dash.empty:
-                        fig = px.bar(df_year_dash, x="Publication year", y="Count",
-                                        title=f"All items by publication year {yr_range[0]}-{yr_range[1]}")
-                        fig.update_xaxes(tickangle=-70, type="category")
-                        st.plotly_chart(fig, use_container_width=True)
-
-            types_pubyears()
-
-            st.divider()
-            st.subheader("Publications by author", anchor=False, divider="blue")
-
-            @st.fragment
-            def author_chart():
-                df_auth  = df_csv.copy()
-                df_auth2 = df_csv.copy()
-                num_authors = st.slider("Select number of authors to display:", 5, 30, 20, key="author2")
-
-                col1, col2 = st.columns(2)
-                with col1:
-                    colauth1, colauth2 = st.columns(2)
-                    with colauth1:
-                        table_view = st.radio("Choose visual type", ["Bar chart","Table view"], key="author", horizontal=True)
-                    with colauth2:
-                        last_5_auth = st.checkbox("Limit to last 5 years", key="last5yearsauthorsall")
-                    if last_5_auth:
-                        df_auth = df_csv[df_csv["Date year"] != "No date"].copy()
-                        df_auth["Date year"] = df_auth["Date year"].astype(int)
-                        df_auth = df_auth[df_auth["Date year"] > (datetime.datetime.now().year - 5)]
-                    df_auth_exp = df_auth.copy()
-                    df_auth_exp["Author_name"] = df_auth_exp["FirstName2"].apply(
-                        lambda x: x.split(", ") if isinstance(x, str) and x else [])
-                    df_auth_exp = df_auth_exp.explode("Author_name")
-                    df_auth_exp["Author_name"] = df_auth_exp["Author_name"].map(name_replacements).fillna(df_auth_exp["Author_name"])
-                    df_auth_exp = df_auth_exp[df_auth_exp["Author_name"] != "nan"]
-                    top_auth    = df_auth_exp["Author_name"].value_counts().head(num_authors).reset_index()
-                    top_auth.columns = ["Author","Number of Publications"]
-                    if table_view == "Bar chart":
-                        fig = px.bar(top_auth, x="Author", y="Number of Publications",
-                                        title=f"Top {num_authors} Authors (all items)")
-                        fig.update_layout(xaxis_tickangle=-45)
-                        st.plotly_chart(fig)
-                    else:
-                        st.markdown(f"###### Top {num_authors} Authors (all items)")
-                        st.dataframe(top_auth.rename(columns={"Author":"Author name","Number of Publications":"Publication count"}))
-
-                with col2:
-                    colauth11, colauth12 = st.columns(2)
-                    with colauth11:
-                        sel_type_auth = st.radio("Select a publication type",
-                                                    ["Journal article","Book","Book chapter"], horizontal=True)
-                    with colauth12:
-                        last_5_auth2 = st.checkbox("Limit to last 5 years", key="last5yearsauthorsallspecified")
-                    df_auth_t = df_csv[df_csv["Publication type"] == sel_type_auth].copy()
-                    if last_5_auth2:
-                        df_auth_t = df_auth_t[df_auth_t["Date year"] != "No date"]
-                        df_auth_t["Date year"] = df_auth_t["Date year"].astype(int)
-                        df_auth_t = df_auth_t[df_auth_t["Date year"] > (datetime.datetime.now().year - 5)]
-                    if len(df_auth_t):
-                        df_auth_t["Author_name"] = df_auth_t["FirstName2"].apply(
-                            lambda x: x.split(", ") if isinstance(x, str) and x else [])
-                        df_auth_t = df_auth_t.explode("Author_name")
-                        df_auth_t["Author_name"] = df_auth_t["Author_name"].map(name_replacements).fillna(df_auth_t["Author_name"])
-                        df_auth_t = df_auth_t[df_auth_t["Author_name"] != "nan"]
-                        top_t = df_auth_t["Author_name"].value_counts().head(num_authors).reset_index()
-                        top_t.columns = ["Author","Number of Publications"]
-                        if table_view == "Bar chart":
-                            fig = px.bar(top_t, x="Author", y="Number of Publications",
-                                            title=f"Top {num_authors} Authors ({sel_type_auth})")
-                            fig.update_layout(xaxis_tickangle=-45)
-                            st.plotly_chart(fig)
-                        else:
-                            st.markdown(f"###### Top {num_authors} Authors ({sel_type_auth})")
-                            st.dataframe(top_t.rename(columns={"Author":"Author name","Number of Publications":"Publication count"}))
-                    else:
-                        st.write("No data to visualize")
-
-                st.markdown("##### Single vs Multiple authored publications",
-                            help="Theses excluded as they are inherently single-authored.")
-                col1, col2 = st.columns([3, 1])
-                with col1:
-                    df_auth2["multiple_authors"] = df_auth2["FirstName2"].apply(
-                        lambda x: isinstance(x, str) and "," in x)
-                    df_auth3  = df_auth2[df_auth2["Publication type"] != "Thesis"].copy()
-                    grouped3  = df_auth3.groupby("Date year")
-                    total3    = grouped3.size().reset_index(name="Total Publications")
-                    multi3    = grouped3["multiple_authors"].apply(lambda x: (x==True).sum()).reset_index(name="# Multiple Authored Publications")
-                    df_multi3 = pd.merge(total3, multi3, on="Date year")
-                    df_multi3["# Single Authored Publications"] = df_multi3["Total Publications"] - df_multi3["# Multiple Authored Publications"]
-
-                    df_auth2["Date year"] = pd.to_numeric(df_auth2["Date year"], errors="coerce")
-                    grouped   = df_auth2.groupby("Date year")
-                    total     = grouped.size().reset_index(name="Total Publications")
-                    multi     = grouped["multiple_authors"].apply(lambda x: (x==True).sum()).reset_index(name="# Multiple Authored Publications")
-                    df_multi  = pd.merge(total, multi, on="Date year")
-                    df_multi["# Single Authored Publications"]      = df_multi["Total Publications"] - df_multi["# Multiple Authored Publications"]
-                    df_multi["% Multiple Authored Publications"]    = round(df_multi["# Multiple Authored Publications"] / df_multi["Total Publications"], 3) * 100
-                    df_multi["% Single Authored Publications"]      = 100 - df_multi["% Multiple Authored Publications"]
-                    df_multi  = df_multi[df_multi["Date year"] <= datetime.datetime.now().year]
-                    last_20   = df_multi[df_multi["Date year"] >= (df_multi["Date year"].max() - 20)]
-
-                    see_number = st.toggle("See number of publications")
-                    fig1 = go.Figure()
-                    fig1.add_trace(go.Scatter(x=last_20["Date year"], y=last_20["# Multiple Authored Publications"],
-                                                mode="lines+markers", name="# Multiple Authored", line=dict(color="goldenrod")))
-                    fig1.add_trace(go.Scatter(x=last_20["Date year"], y=last_20["# Single Authored Publications"],
-                                                mode="lines+markers", name="# Single Authored", line=dict(color="green")))
-                    fig1.update_layout(title="# Single vs Multiple Authored Publications",
-                                        xaxis_title="Year", yaxis_title="Number of Publications")
-                    fig2 = go.Figure()
-                    fig2.add_trace(go.Scatter(x=last_20["Date year"], y=last_20["% Multiple Authored Publications"],
-                                                mode="lines+markers", name="% Multiple Authored", line=dict(color="goldenrod")))
-                    fig2.add_trace(go.Scatter(x=last_20["Date year"], y=last_20["% Single Authored Publications"],
-                                                mode="lines+markers", name="% Single Authored", line=dict(color="green")))
-                    fig2.update_layout(title="% Single vs Multiple Authored Publications",
-                                        xaxis_title="Publication Year", yaxis_title="% Publications")
-                    st.plotly_chart(fig1 if see_number else fig2, use_container_width=True)
-
-                with col2:
-                    last_5_pie = st.checkbox("Limit to last 5 years", key="last5yearsauthor")
-                    df_pie     = df_multi3.copy()
-                    if last_5_pie:
-                        df_pie = df_pie[df_pie["Date year"] >= (df_pie["Date year"].max() - 5)]
-                    fig = px.pie(
-                        values=[df_pie["# Multiple Authored Publications"].sum(),
-                                df_pie["# Single Authored Publications"].sum()],
-                        names=["Multiple Authored","Single Authored"],
-                        title="Single vs Multiple Authored Papers",
-                        color_discrete_sequence=["goldenrod","green"],
-                    )
-                    st.plotly_chart(fig)
-
-            author_chart()
-
-            st.divider()
-            st.subheader("Publishers and Journals", anchor=False, divider="blue")
-            col1, col2 = st.columns(2)
-
-            with col1:
-                @st.fragment
-                def publisher_chart():
-                    number  = st.slider("Select a number of publishers", 0, 30, 10)
-                    df_pub  = df_csv["Publisher"].value_counts().reset_index()
-                    df_pub.columns = ["Publisher","Count"]
-                    df_pub  = df_pub.sort_values("Count", ascending=False).head(number)
-                    log1    = st.checkbox("Show in log scale", key="log1")
-                    leg1    = st.checkbox("Disable legend", key="leg1")
-                    tbl_pub = st.checkbox("Table view")
-                    if tbl_pub:
-                        st.dataframe(df_pub)
-                    elif not df_pub.empty:
-                        fig = px.bar(df_pub, x="Publisher", y="Count", color="Publisher", log_y=log1,
-                                        title=f"Top {number} publishers" + (" (log scale)" if log1 else ""))
-                        fig.update_traces(width=0.6)
-                        fig.update_layout(autosize=False, width=1200, height=700, showlegend=not leg1)
-                        fig.update_xaxes(tickangle=-70)
-                        st.plotly_chart(fig, use_container_width=True)
-                publisher_chart()
-
-            with col2:
-                @st.fragment
-                def journal_chart():
-                    number2  = st.slider("Select a number of journals", 0, 30, 10)
-                    df_jour  = df_csv[df_csv["Publication type"] == "Journal article"]["Journal"].value_counts().reset_index()
-                    df_jour.columns = ["Journal","Count"]
-                    df_jour  = df_jour.sort_values("Count", ascending=False).head(number2)
-                    log2     = st.checkbox("Show in log scale", key="log2")
-                    leg2     = st.checkbox("Disable legend", key="leg2")
-                    tbl_jour = st.checkbox("Table view", key="journal")
-                    if tbl_jour:
-                        st.dataframe(df_jour)
-                    elif not df_jour.empty:
-                        fig = px.bar(df_jour, x="Journal", y="Count", color="Journal", log_y=log2,
-                                        title=f"Top {number2} journals" + (" (log scale)" if log2 else ""))
-                        fig.update_traces(width=0.6)
-                        fig.update_layout(autosize=False, width=1200, height=700, showlegend=not leg2)
-                        fig.update_xaxes(tickangle=-70)
-                        st.plotly_chart(fig, use_container_width=True)
-                journal_chart()
-
-            st.divider()
-            st.subheader("Publications by open access status", anchor=False, divider="blue")
-
-            df_dedup_oa = df_collections_2.drop_duplicates(subset="Zotero link").copy()
-            df_dedup_oa["Date year"] = pd.to_numeric(df_dedup_oa["Date year"], errors="coerce")
-            df_dedup_v2 = df_dedup_oa.dropna(subset=["OA status"]).copy()
-            df_dedup_v2["Citation status"] = df_dedup_v2["Citation"].apply(
-                lambda x: False if pd.isna(x) or x == 0 else True)
-            filtered_oa  = df_dedup_v2[(df_dedup_v2["Citation status"]) & (df_dedup_v2["OA status"] == True)]
-            filtered_oa2 = df_dedup_v2[df_dedup_v2["Citation status"]]
-            df_cited_oa  = filtered_oa.groupby("Date year")["OA status"].count().reset_index()
-            df_cited_oa.columns = ["Date year","Cited OA papers"]
-
-            @st.fragment
-            def oa_charts():
-                df_cited_p = filtered_oa2.groupby("Date year")["OA status"].count().reset_index()
-                df_cited_p.columns = ["Date year","Cited papers"]
-                df_cited_p = pd.merge(df_cited_p, df_cited_oa, on="Date year", how="left")
-                df_cited_p["Cited OA papers"]     = df_cited_p["Cited OA papers"].fillna(0)
-                df_cited_p["Cited non-OA papers"] = df_cited_p["Cited papers"] - df_cited_p["Cited OA papers"]
-                df_cited_p["%Cited OA papers"]     = round(df_cited_p["Cited OA papers"] / df_cited_p["Cited papers"], 3) * 100
-                df_cited_p["%Cited non-OA papers"] = 100 - df_cited_p["%Cited OA papers"]
-
-                grouped_oa = df_dedup_v2.groupby("Date year")
-                total_oa   = grouped_oa.size().reset_index(name="Total Publications")
-                open_oa    = grouped_oa["OA status"].apply(lambda x: (x==True).sum()).reset_index(name="#OA Publications")
-                df_oa_time = pd.merge(total_oa, open_oa, on="Date year")
-                df_oa_time["#Non-OA Publications"]    = df_oa_time["Total Publications"] - df_oa_time["#OA Publications"]
-                df_oa_time["OA publication ratio"]    = round(df_oa_time["#OA Publications"] / df_oa_time["Total Publications"], 3) * 100
-                df_oa_time["Non-OA publication ratio"] = 100 - df_oa_time["OA publication ratio"]
-                df_oa_time = pd.merge(df_oa_time, df_cited_p, on="Date year")
-
-                col1, col2 = st.columns([3, 1])
-                with col1:
-                    last_20_oa = df_oa_time[df_oa_time["Date year"] >= (df_oa_time["Date year"].max() - 20)]
-                    cit_ratio  = st.checkbox("Add citation ratio")
-                    fig = px.bar(last_20_oa, x="Date year",
-                                    y=["OA publication ratio","Non-OA publication ratio"],
-                                    title="Open Access Publications Ratio (last 20 years)",
-                                    color_discrete_map={"OA publication ratio":"green","Non-OA publication ratio":"#D3D3D3"},
-                                    barmode="stack",
-                                    hover_data=["#OA Publications","#Non-OA Publications"])
-                    if cit_ratio:
-                        fig.add_scatter(x=last_20_oa["Date year"], y=last_20_oa["%Cited OA papers"],
-                                        mode="lines+markers", name="%Cited OA", line=dict(color="blue"))
-                        fig.add_scatter(x=last_20_oa["Date year"], y=last_20_oa["%Cited non-OA papers"],
-                                        mode="lines+markers", name="%Cited non-OA", line=dict(color="red"))
-                    st.plotly_chart(fig, use_container_width=True)
-
-                with col2:
-                    last_5_oa  = st.checkbox("Limit to last 5 years", key="last5years0")
-                    df_pie_oa  = df_oa_time[df_oa_time["Date year"] >= (df_oa_time["Date year"].max() - 5)] if last_5_oa else df_oa_time
-                    fig = px.pie(
-                        values=[df_pie_oa["#OA Publications"].sum(), df_pie_oa["#Non-OA Publications"].sum()],
-                        names=["OA Publications","Non-OA Publications"],
-                        title="OA vs Non-OA" + (" (last 5 years)" if last_5_oa else " (all items)"),
-                        color_discrete_sequence=["green","#D3D3D3"],
-                    )
-                    st.plotly_chart(fig)
-
-            oa_charts()
-
-            st.divider()
-            st.subheader("Publications by citation status", anchor=False, divider="blue")
-
-            @st.fragment
-            def cited_status_charts():
-                df_cit_sum  = df_dedup_v2.groupby("Date year")["Citation"].sum().reset_index()
-                grouped_cit = df_dedup_v2.groupby("Date year")
-                total_cit   = grouped_cit.size().reset_index(name="Total Publications")
-                cited_cit   = grouped_cit["Citation status"].apply(lambda x: (x==True).sum()).reset_index(name="Cited Publications")
-                df_cit_time = pd.merge(total_cit, cited_cit, on="Date year")
-                df_cit_time = pd.merge(df_cit_time, df_cit_sum, on="Date year")
-                df_cit_time["Non-cited Publications"]  = df_cit_time["Total Publications"] - df_cit_time["Cited Publications"]
-                df_cit_time["%Cited Publications"]     = round(df_cit_time["Cited Publications"] / df_cit_time["Total Publications"], 3) * 100
-                df_cit_time["%Non-Cited Publications"] = 100 - df_cit_time["%Cited Publications"]
-
-                col1, col2 = st.columns(2)
-                with col1:
-                    last_20_cit = df_cit_time[df_cit_time["Date year"] >= (df_cit_time["Date year"].max() - 20)]
-                    add_count   = st.checkbox("Add citation count")
-                    fig = go.Figure()
-                    fig.add_trace(go.Bar(x=last_20_cit["Date year"], y=last_20_cit["%Cited Publications"],
-                                            name="%Cited", marker_color="#17becf"))
-                    fig.add_trace(go.Bar(x=last_20_cit["Date year"], y=last_20_cit["%Non-Cited Publications"],
-                                            name="%Non-Cited", marker_color="#D3D3D3"))
-                    if add_count:
-                        fig.add_trace(go.Scatter(x=last_20_cit["Date year"], y=last_20_cit["Citation"],
-                                                    name="#Citations", mode="lines+markers",
-                                                    marker=dict(color="green"), yaxis="y2"))
-                    fig.update_layout(
-                        title="Cited papers ratio (last 20 Years)",
-                        barmode="stack",
-                        yaxis2=dict(title="#Citations", overlaying="y", side="right") if add_count else {},
-                    )
-                    st.plotly_chart(fig, use_container_width=True)
-
-                    last_5_cit = st.checkbox("Limit to last 5 years", key="last5years1")
-                    df_pie_cit = df_cit_time[df_cit_time["Date year"] >= (df_cit_time["Date year"].max() - 5)] if last_5_cit else df_cit_time
-                    fig = px.pie(
-                        values=[df_pie_cit["Cited Publications"].sum(), df_pie_cit["Non-cited Publications"].sum()],
-                        names=["Cited","Non-cited"],
-                        title="Cited vs Non-cited" + (" (last 5 years)" if last_5_cit else " (all items)"),
-                        color_discrete_sequence=["green","#D3D3D3"],
-                    )
-                    st.plotly_chart(fig)
-
-                with col2:
-                    df_oa_cit  = filtered_oa.groupby("Date year")["Citation"].sum().reset_index()
-                    df_oa_cit.columns = ["Date year","#Citations (OA papers)"]
-                    df_all_cit = filtered_oa2.groupby("Date year")["Citation"].sum().reset_index()
-                    df_all_cit.columns = ["Date year","#Citations (all)"]
-                    df_cit_oa  = pd.merge(df_all_cit, df_oa_cit, on="Date year", how="left")
-                    df_cit_oa["#Citations (OA papers)"].fillna(0, inplace=True)
-                    df_cit_oa["#Citations (non-OA papers)"]       = df_cit_oa["#Citations (all)"] - df_cit_oa["#Citations (OA papers)"]
-                    df_cit_oa["%Citation count (OA papers)"]      = round(df_cit_oa["#Citations (OA papers)"] / df_cit_oa["#Citations (all)"], 3) * 100
-                    df_cit_oa["%Citation count (non-OA papers)"]  = 100 - df_cit_oa["%Citation count (OA papers)"]
-
-                    last_20_coa = df_cit_oa[df_cit_oa["Date year"] >= (df_cit_oa["Date year"].max() - 20)]
-                    line_show   = st.toggle("Citation count graph")
-                    if line_show:
-                        fig = go.Figure()
-                        fig.add_trace(go.Scatter(x=last_20_coa["Date year"], y=last_20_coa["#Citations (OA papers)"],
-                                                    mode="lines+markers", name="#Citations (OA)", line=dict(color="goldenrod")))
-                        fig.add_trace(go.Scatter(x=last_20_coa["Date year"], y=last_20_coa["#Citations (non-OA papers)"],
-                                                    mode="lines+markers", name="#Citations (non-OA)", line=dict(color="#D3D3D3")))
-                        fig.update_layout(title="Citation Counts OA vs non-OA (last 20 Years)")
-                        st.plotly_chart(fig, use_container_width=True)
-                    else:
-                        fig = px.bar(last_20_coa, x="Date year",
-                                        y=["%Citation count (OA papers)","%Citation count (non-OA papers)"],
-                                        title="OA vs non-OA Citation Count Ratio (last 20 Years)",
-                                        color_discrete_map={"%Citation count (OA papers)":"goldenrod",
-                                                            "%Citation count (non-OA papers)":"#D3D3D3"},
-                                        barmode="stack",
-                                        hover_data=["#Citations (OA papers)","#Citations (non-OA papers)"])
-                        st.plotly_chart(fig, use_container_width=True)
-
-                    last_5_coa = st.checkbox("Limit to last 5 years", key="last5years2")
-                    df_pie_coa = df_cit_oa[df_cit_oa["Date year"] >= (df_cit_oa["Date year"].max() - 5)] if last_5_coa else df_cit_oa
-                    fig = px.pie(
-                        values=[df_pie_coa["#Citations (OA papers)"].sum(), df_pie_coa["#Citations (non-OA papers)"].sum()],
-                        names=["#Citations (OA)","#Citations (non-OA)"],
-                        title="OA vs non-OA citations" + (" (last 5 years)" if last_5_coa else " (all items)"),
-                        color_discrete_sequence=["#D3D3D3","goldenrod"],
-                    )
-                    st.plotly_chart(fig)
-
-            cited_status_charts()
-
-            @st.fragment
-            def geo_ner_wordcloud_section():
-                st.divider()
-                st.subheader("Country mentions in titles", anchor=False, divider="blue")
-                df_countries = pd.read_csv("countries.csv")
-                df_countries["Country"] = df_countries["Country"].replace("UK", "United Kingdom")
-                df_countries = df_countries.groupby("Country", as_index=False).sum()
-
-                @st.cache_data
-                def get_coordinates(country_name):
-                    try:
-                        return CountryInfo(country_name).info().get("latlng", (None, None))
-                    except KeyError:
-                        return None, None
-
-                @st.cache_data
-                def load_ner_csvs():
-                    return pd.read_csv("gpe.csv"), pd.read_csv("person.csv"), pd.read_csv("org.csv")
-
-                df_countries[["Latitude", "Longitude"]] = df_countries["Country"].apply(
-                    lambda x: pd.Series(get_coordinates(x))
-                )
-                df_countries["size"] = df_countries["Count"] * 500 + 100000
-                df_countries = df_countries.dropna(subset=["Latitude", "Longitude"])
-                df_countries = df_countries.sort_values("Count", ascending=False).reset_index(drop=True)
-                df_countries = df_countries.rename(columns={"Count": "# Mentions"})
-
-                chart = pdk.Deck(
-                    layers=[pdk.Layer(
-                        "ScatterplotLayer",
-                        data=df_countries,
-                        get_position=["Longitude", "Latitude"],
-                        get_radius="size",
-                        get_fill_color="[255, 140, 0, 160]",
-                        pickable=True,
-                        auto_highlight=True,
-                        id="country-mentions-layer",
-                    )],
-                    initial_view_state=pdk.ViewState(latitude=20, longitude=0, zoom=1, pitch=30),
-                    tooltip={"text": "{Country}\nMentions: {# Mentions}"},
-                    map_style="light",
-                    height=800,
-                )
-
-                col1, col2 = st.columns([8, 3])
-                with col1:
-                    st.pydeck_chart(chart, use_container_width=True)
-                with col2:
-                    st.dataframe(df_countries[["Country", "# Mentions"]], height=600, hide_index=True, use_container_width=True)
-
-                st.divider()
-                st.subheader("Locations, People, and Organisations", anchor=False, divider="blue")
-                st.info("Named Entity Recognition (NER) retrieves locations, people, and organisations from titles and abstracts. [What is NER?](https://medium.com/mysuperai/what-is-named-entity-recognition-ner-and-how-can-i-use-it-2b68cf6f545d)")
-
-                col1, col2, col3 = st.columns(3)
-                gpe, per, org = load_ner_csvs()
-                with col1:
-                    st.plotly_chart(px.bar(gpe.head(15), x="GPE", y="count", height=600,
-                                            title="Top 15 locations").update_xaxes(tickangle=-65), use_container_width=True)
-                with col2:
-                    st.plotly_chart(px.bar(per.head(15), x="PERSON", y="count", height=600,
-                                            title="Top 15 persons").update_xaxes(tickangle=-65), use_container_width=True)
-                with col3:
-                    st.plotly_chart(px.bar(org.head(15), x="ORG", y="count", height=600,
-                                            title="Top 15 organisations").update_xaxes(tickangle=-65), use_container_width=True)
-                st.write("---")
-                st.subheader("Wordcloud", anchor=False, divider="blue")
-                wordcloud_opt = st.radio("Wordcloud of:", ("Titles", "Abstracts"), horizontal=True)
-                df_wc = df_csv.copy()
-                df_abs_no = df_wc.dropna(subset=["Abstract"])
-                if wordcloud_opt == "Abstracts":
-                    st.warning(f"Not all items have an abstract. Items with an abstract: {len(df_abs_no)}.")
-                    df_wc["Title"] = df_wc["Abstract"].astype(str)
-                render_wordcloud(df_wc, title=f"Top words in {'abstracts' if wordcloud_opt == 'Abstracts' else 'titles'}")
-
-            geo_ner_wordcloud_section()
-
-        st.divider()
-        st.subheader("Item inclusion history", anchor=False, divider="blue")
-
-        @st.fragment
-        def fragment_item_inclusion():
-            st.write("This part shows the number of items added to the bibliography over time.")
-            df_inc = df_dedup.copy()
-            df_inc["Date added"] = pd.to_datetime(df_inc["Date added"])
-            time_interval = st.selectbox("Select time interval:", ["Yearly","Monthly"])
-            col11, col12 = st.columns(2)
-
-            df_inc["YearMonth"] = df_inc["Date added"].dt.to_period("M").astype(str)
-            monthly_inc = df_inc.groupby("YearMonth").size().rename("Number of items added")
-
-            with col11:
-                if time_interval == "Yearly":
-                    df_inc["Year"] = df_inc["Date added"].dt.to_period("Y").astype(str)
-                    yearly_inc = df_inc.groupby("Year").size().rename("Number of items added")
-                    bar = (alt.Chart(yearly_inc.reset_index())
-                            .mark_bar()
-                            .encode(x="Year", y="Number of items added", tooltip=["Year","Number of items added"])
-                            .properties(width=600, title="Number of Items Added per Year"))
-                    st.altair_chart(bar, use_container_width=True)
-                else:
-                    bar = (alt.Chart(monthly_inc.reset_index())
-                            .mark_bar()
-                            .encode(x="YearMonth", y="Number of items added", tooltip=["YearMonth","Number of items added"])
-                            .properties(width=600, title="Number of Items Added per Month"))
-                    st.altair_chart(bar, use_container_width=True)
-
-            with col12:
-                if time_interval == "Monthly":
-                    cum = monthly_inc.cumsum()
-                    line = (alt.Chart(pd.DataFrame({"YearMonth": cum.index, "Cumulative": cum}))
-                            .mark_line()
-                            .encode(x="YearMonth", y="Cumulative", tooltip=["YearMonth","Cumulative"])
-                            .properties(width=600, title="Cumulative Number of Items Added"))
-                    st.altair_chart(line, use_container_width=True)
-                else:
-                    yearly_inc = df_inc.groupby("Year").size().rename("Number of items added")
-                    cum_y = yearly_inc.cumsum()
-                    line = (alt.Chart(pd.DataFrame({"Year": cum_y.index, "Cumulative": cum_y}))
-                            .mark_line()
-                            .encode(x="Year", y="Cumulative", tooltip=["Year","Cumulative"])
-                            .properties(width=600, title="Cumulative Number of Items Added"))
-                    st.altair_chart(line, use_container_width=True)
-
-        fragment_item_inclusion()
+        render_dashboard()
     else:
         st.info("Toggle to see the dashboard!")
 
