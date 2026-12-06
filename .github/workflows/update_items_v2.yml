@@ -39,7 +39,7 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
         with:
-          ref: main
+          ref: ${{ github.ref_name }}   # the branch the run was started from (main for scheduled runs)
           persist-credentials: true  # Ensure Git credentials persist
 
       # Work out quick or full
@@ -87,6 +87,26 @@ jobs:
         continue-on-error: true   # a Zotero hiccup here shouldn't lose the main update
         run: python database_update/book_reviews.py
 
+      # Smart search index ("meaning fingerprints"), published on the separate
+      # `embeddings` branch so main's history doesn't grow with every update.
+      - name: Update smart search index
+        continue-on-error: true   # never block the main database update
+        run: |
+          git fetch -q --depth 1 origin embeddings && git show FETCH_HEAD:embeddings.npz > /tmp/previous.npz || echo "No previous index yet; building it from scratch."
+          python database_update/build_embeddings.py --previous /tmp/previous.npz --out /tmp/embeddings.npz
+          if [ -f /tmp/embeddings.npz ]; then
+            WORK=$(mktemp -d) && cd "$WORK"
+            git init -q -b embeddings
+            cp /tmp/embeddings.npz .
+            printf 'Smart search index for IntelArchive, rebuilt automatically by the Update Database v2 workflow.\nOnly the latest version is kept. Do not edit by hand.\n' > README.md
+            git add embeddings.npz README.md
+            git -c user.name="github-actions[bot]" -c user.email="github-actions[bot]@users.noreply.github.com" commit -q -m "Smart search index ($UPDATE_MODE)"
+            git push -q -f "https://x-access-token:${GITHUB_TOKEN}@github.com/${{ github.repository }}.git" embeddings
+            echo "Smart search index published."
+          fi
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
       - name: Record full refresh time
         if: env.UPDATE_MODE == 'full'
         run: date +%s > last_full_refresh.txt
@@ -102,7 +122,7 @@ jobs:
             echo "No changes to commit. Skipping."
           else
             git commit -m "Update Zotero data (${UPDATE_MODE})"
-            git pull --rebase --autostash origin main   # the notebook run leaves all_items.ipynb modified
+            git pull --rebase --autostash origin ${{ github.ref_name }}   # the notebook run leaves all_items.ipynb modified
             git push
           fi
         env:

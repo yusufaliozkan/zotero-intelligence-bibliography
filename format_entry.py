@@ -236,11 +236,12 @@ def format_entry(row, include_citation=True, reviews_map=None, max_reviews_inlin
         pub_src_segment = ""
 
     # --- output ---
+    by_segment = f"(by {authors}) " if authors else ""   # no empty "(by )" when an item has no author
     if publication_type == "Book chapter":
         return (
             f"**{publication_type}**: {title} "
             f"(in: *{book_title}*) "
-            f"(by {authors}) "
+            f"{by_segment}"
             f"(Publication date: {date_published}) "
             f"{badges}"
         )
@@ -248,14 +249,14 @@ def format_entry(row, include_citation=True, reviews_map=None, max_reviews_inlin
         return (
             f"**{publication_type}**: {title} "
             f"({thesis_type2}*{university}*) "
-            f"(by {authors}) "
+            f"{by_segment}"
             f"(Publication date: {date_published}) "
             f"{badges}"
         )
     else:
         return (
             f"**{publication_type}**: {title} "
-            f"(by {authors}) "
+            f"{by_segment}"
             f"(Publication date: {date_published}) "
             f"{pub_src_segment}"
             f"{badges}"
