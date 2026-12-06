@@ -2726,6 +2726,8 @@ with tab1:
 @st.fragment
 def render_dashboard():
     df_csv = df_dedup.copy().reset_index(drop=True)
+    # Items whose date is only a year ("2026") have no month: kept apart in the monthly view
+    df_csv["Year only"] = df_csv["Date published"].astype(str).str.strip().str.fullmatch(r"\d{4}")
     df_csv["Date published"] = parse_date_column(df_csv["Date published"])
     df_csv["Date year"]      = df_csv["Date published"].str[:4].fillna("No date")
     df_collections_2 = df_duplicated.copy()
@@ -2877,12 +2879,32 @@ def render_dashboard():
     if section == "Overview":
         col1, col2 = st.columns([3, 2])
         with col1:
-            df_year = (years_num.dropna().astype(int).value_counts().sort_index()
-                       .rename_axis("Publication year").reset_index(name="Items"))
-            df_year = df_year[df_year["Publication year"] <= this_year + 1]
-            fig = px.bar(df_year, x="Publication year", y="Items", title="Items by publication year")
-            fig.update_layout(margin=dict(t=50, b=10))
-            st.plotly_chart(fig, use_container_width=True)
+            sel_years = f.get("years")
+            dated = df_csv[years_num.notna()]
+            with_month = dated[~dated["Year only"]]
+            if sel_years and sel_years[0] == sel_years[1] and len(with_month):
+                # One year selected: break it down by month
+                months = pd.to_datetime(with_month["Date published"], errors="coerce").dt.month.dropna().astype(int)
+                df_month = (months.value_counts().reindex(range(1, 13), fill_value=0)
+                            .rename_axis("Month").reset_index(name="Items"))
+                df_month["Month"] = [datetime.date(2000, m, 1).strftime("%b") for m in df_month["Month"]]
+                fig = px.bar(df_month, x="Month", y="Items",
+                             title=f"Items published in {sel_years[0]}, by month")
+                fig.update_layout(margin=dict(t=50, b=10))
+                st.plotly_chart(fig, use_container_width=True)
+                n_year_only = len(dated) - len(with_month)
+                if n_year_only:
+                    st.caption(f"{n_year_only:,} of the {len(dated):,} items have only the year as their date, "
+                               f"so they aren't included in the monthly breakdown.")
+            else:
+                df_year = (years_num.dropna().astype(int).value_counts().sort_index()
+                           .rename_axis("Publication year").reset_index(name="Items"))
+                df_year = df_year[df_year["Publication year"] <= this_year + 1]
+                fig = px.bar(df_year, x="Publication year", y="Items", title="Items by publication year")
+                fig.update_layout(margin=dict(t=50, b=10))
+                st.plotly_chart(fig, use_container_width=True)
+                if sel_years and sel_years[0] == sel_years[1]:
+                    st.caption("None of these items have a month in their date, so a monthly breakdown isn't possible.")
         with col2:
             df_types = (df_csv["Publication type"].value_counts()
                         .rename_axis("Publication type").reset_index(name="Items"))
