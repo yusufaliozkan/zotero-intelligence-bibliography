@@ -1,10 +1,31 @@
 <?xml version='1.0' encoding='utf-8'?>
 <rss version="2.0">
   <channel>
-    <title>IntelArchive Weekly Digest</title>
+    <title>IntelArchive Brief</title>
     <link>https://groups.google.com/g/intelarchive</link>
     <description>Weekly digest of new publications, book reviews, events and calls for papers in intelligence studies from IntelArchive.</description>
     <language>en-gb</language>
+    <item>
+      <title>IntelArchive Brief · Issue 36 — 17 new items, 4 book reviews · 07 December 2026</title>
+      <link>https://groups.google.com/g/intelarchive/c/E34fMJ25OQk</link>
+      <description>📬 IntelArchive Brief · Issue 36 · 07 December 2026
+
+17 new additions to the IntelArchive Intelligence Studies Database this week, including 5 journal articles, 2 blog posts, 2 book chapters and a magazine article.
+4 new book reviews added too.
+
+Highlights:
+📘 KGB LITERATI: spy fiction and state security in the Soviet Union (Filip Kovacevic)
+📄 Seeing the Bigger Picture: A Case for Grand Strategy as an Approach for Intelligence Analysis (Mattias Hällström)
+📰 Can Europe Fill the Gap? European Intelligence Support to Ukraine Amid US Uncertainty (Kyrylo Bohdanets)
+
+📖 New review: China's Spies: Beijing’s Espionage Offensive by Chris Northcott
+
+Plus more events, conferences and calls for papers in the full Brief 👇
+
+#IntelligenceStudies #IntelligenceHistory #NationalSecurity</description>
+      <guid isPermaLink="false">179663047779.2220.6314740461355740234@intelarchive.io</guid>
+      <pubDate>Mon, 07 Dec 2026 08:04:25 +0000</pubDate>
+    </item>
     <item>
       <title>IntelArchive Weekly Digest — 50 new items · 30 November 2026</title>
       <link>https://groups.google.com/g/intelarchive/c/3AxMORgJQSQ</link>
@@ -44,6 +65,6 @@ Plus more events, conferences and calls for papers in the full digest 👇
       <guid isPermaLink="false">intelarchive-digest-2026-11-23</guid>
       <pubDate>Mon, 23 Nov 2026 20:40:02 +0000</pubDate>
     </item>
-    <lastBuildDate>Mon, 30 Nov 2026 08:01:27 +0000</lastBuildDate>
+    <lastBuildDate>Mon, 07 Dec 2026 08:04:25 +0000</lastBuildDate>
   </channel>
 </rss>
