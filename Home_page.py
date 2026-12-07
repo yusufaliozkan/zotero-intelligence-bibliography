@@ -1567,14 +1567,14 @@ with tab1:
                         for k in KW_FILTER_KEYS:
                             st.session_state.pop(k, None)
 
-                    def reset_kw_filters():
-                        """Reset button: clear every result filter, keep the search itself."""
-                        for key in ("kw_types", "kw_journals", "kw_collections"):
-                            st.session_state[key] = []
-                        st.session_state["kw_cited"] = st.session_state["kw_oa"] = False
-                        if st.session_state.get("kw_years_full"):
-                            st.session_state["kw_years"] = tuple(st.session_state["kw_years_full"])
-                        sync_filter_params()
+                    def reset_keyword_search():
+                        """Reset button: clear the search words and every filter, back to an empty search."""
+                        st.session_state.search_term = ""
+                        st.session_state.search_term_input = ""
+                        clear_kw_filters()
+                        for k in ("kw_filters_for", "kw_years_full", "report_keyword_state"):
+                            st.session_state.pop(k, None)
+                        clear_search_link()
 
                     def update_search_params():
                         st.session_state.search_term = st.session_state.search_term_input
@@ -1683,12 +1683,6 @@ with tab1:
                                 st.multiselect("Collection", collections, key="kw_collections",
                                                format_func=remove_numbers, placeholder="Any collection",
                                                on_change=sync_filter_params)
-                            yr_now, yr_all = st.session_state.get("kw_years"), st.session_state.get("kw_years_full")
-                            any_filter = bool(
-                                st.session_state.get("kw_types") or st.session_state.get("kw_journals")
-                                or st.session_state.get("kw_collections") or st.session_state.get("kw_cited")
-                                or st.session_state.get("kw_oa")
-                                or (yr_now and yr_all and tuple(yr_now) != tuple(yr_all)))
                             g1, g2, g3, _ = st.columns([1.5, 1.7, 1.1, 1.7], vertical_alignment="center")
                             with g1:
                                 st.checkbox("Cited items only", key="kw_cited", on_change=sync_filter_params)
@@ -1696,9 +1690,9 @@ with tab1:
                                 st.checkbox("Open access only", key="kw_oa", on_change=sync_filter_params,
                                             help="Items with a DOI that OpenAlex lists as open access")
                             with g3:
-                                st.button("Reset", key="kw_reset_filters", on_click=reset_kw_filters,
-                                          icon=":material/restart_alt:", disabled=not any_filter,
-                                          help="Clear all the filters above and show every result again")
+                                st.button("Reset", key="kw_reset_search", on_click=reset_keyword_search,
+                                          icon=":material/restart_alt:",
+                                          help="Clear the search words and all filters, and start a new search")
 
                         cs1, cs2, cs3, cs4 = st.columns(4)
                         with cs1:
