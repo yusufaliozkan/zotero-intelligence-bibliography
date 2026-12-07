@@ -3018,9 +3018,13 @@ def render_dashboard():
                                         title="Total items in IntelArchive"),
                                 use_container_width=True)
             if picked:
+                # Plotly reads "2026-11" as a date and reports the click as "2026-11-01": normalise it back
+                picked_dt = [pd.to_datetime(str(p), errors="coerce") for p in picked]
+                periods = [d.strftime(fmt) for d in picked_dt if pd.notna(d)]
+                labels = [d.strftime("%Y" if interval == "Yearly" else "%b %Y") for d in picked_dt if pd.notna(d)]
                 period = added.dt.strftime(fmt)
-                item_list(df_csv[period.isin([str(p) for p in picked])],
-                          f"Added to IntelArchive in {join_labels(picked)}")
+                item_list(df_csv[period.isin(periods)],
+                          f"Added to IntelArchive in {join_labels(labels)}")
         inclusion_history()
 
     # ══ Collections ═══════════════════════════════════════════════════════════
