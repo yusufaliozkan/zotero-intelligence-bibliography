@@ -2746,11 +2746,22 @@ def render_dashboard():
                        .dropna().value_counts().index.tolist())
     saved = st.session_state.get("dash_filters", {})
 
+    # Publication period: quick presets, or a custom range on the slider
+    this_year = datetime.datetime.now().year
+    def preset_range(n):
+        return (max(min_y, min(this_year - n + 1, max_y)), max(min_y, min(this_year, max_y)))
+    PERIODS = {"All years": (min_y, max_y), "Last 5 years": preset_range(5),
+               "Last 10 years": preset_range(10), "Custom range": None}
+    def period_label(p):
+        r = PERIODS[p]
+        return f"{p} ({r[0]}–{r[1]})" if p in ("Last 5 years", "Last 10 years") else p
+
     # When the boxes are (re)created, e.g. on reopening the dashboard, start them from the applied filters
     for key, value in (("dash_types", saved.get("types", [])),
                        ("dash_journals", saved.get("journals", [])),
                        ("dash_collections", saved.get("collections", [])),
-                       ("dash_years", saved.get("years") or (min_y, max_y))):
+                       ("dash_years", saved.get("years") or (min_y, max_y)),
+                       ("dash_period", saved.get("period", "All years"))):
         if key not in st.session_state:
             st.session_state[key] = value
     y0, y1 = st.session_state["dash_years"]
@@ -2758,12 +2769,29 @@ def render_dashboard():
         st.session_state["dash_years"] = (max(min_y, min(y0, max_y)), min(max_y, max(y1, min_y)))
 
     def apply_dashboard_filters():
-        years = tuple(st.session_state["dash_years"])
+        prev = st.session_state.get("dash_filters", {})
+        prev_period = prev.get("period", "All years")
+        prev_years = tuple(prev.get("years") or (min_y, max_y))
+        period = st.session_state["dash_period"]
+        slider = tuple(st.session_state["dash_years"])
+        if period != prev_period and period != "Custom range":
+            years = PERIODS[period]                    # a preset was picked: it wins
+        elif slider != prev_years:
+            period, years = "Custom range", slider     # the slider was moved: custom range
+        elif period == "Custom range":
+            years = slider
+        else:
+            years = PERIODS[period]
+        if years == (min_y, max_y):
+            period = "All years"
+        st.session_state["dash_period"] = period
+        st.session_state["dash_years"] = years
         st.session_state["dash_filters"] = {k: v for k, v in {
             "types":       [v for v in st.session_state["dash_types"] if v in type_options],
             "journals":    [v for v in st.session_state["dash_journals"] if v in journal_options],
             "collections": [v for v in st.session_state["dash_collections"] if v in collection_options],
             "years":       years if years != (min_y, max_y) else None,
+            "period":      period if period != "All years" else None,
         }.items() if v}
 
     def reset_dashboard_filters():
@@ -2772,6 +2800,7 @@ def render_dashboard():
         st.session_state["dash_journals"] = []
         st.session_state["dash_collections"] = []
         st.session_state["dash_years"] = (min_y, max_y)
+        st.session_state["dash_period"] = "All years"
 
     with st.expander("**Filters**", expanded=bool(saved)):
         with st.form("dashboard_filters", border=False):
@@ -2782,7 +2811,14 @@ def render_dashboard():
             with fc2:
                 st.multiselect("Collection", collection_options, key="dash_collections",
                                format_func=remove_numbers, placeholder="All collections")
-                st.slider("Publication years", min_y, max_y, key="dash_years")
+                st.radio("Publication period", list(PERIODS), key="dash_period", horizontal=True,
+                         format_func=period_label,
+                         help="Choose a preset, or pick Custom range and set the years on the slider below. "
+                              "Moving the slider switches to Custom range automatically.")
+            # Full width, with a little room on the right so the end year isn't cut off
+            sc, _ = st.columns([40, 1])
+            with sc:
+                st.slider("Custom range of publication years", min_y, max_y, key="dash_years")
             b1, b2, _ = st.columns([1, 1, 5])
             with b1:
                 st.form_submit_button("Apply filters", type="primary", on_click=apply_dashboard_filters)
@@ -2815,7 +2851,9 @@ def render_dashboard():
         if f.get("types"):       parts.append(", ".join(f["types"]))
         if f.get("collections"): parts.append(", ".join(remove_numbers(c) for c in f["collections"]))
         if f.get("journals"):    parts.append(", ".join(f["journals"]))
-        if f.get("years"):       parts.append(f"{f['years'][0]}–{f['years'][1]}")
+        if f.get("years"):
+            label = f"{f['years'][0]}–{f['years'][1]}"
+            parts.append(f"{f['period'].lower()} ({label})" if f.get("period") in ("Last 5 years", "Last 10 years") else label)
         st.info(f"Showing **{len(df_csv):,}** items filtered by: " + " · ".join(parts) + ".")
     else:
         st.caption(f"Showing all **{len(df_csv):,}** items.")
@@ -2826,7 +2864,6 @@ def render_dashboard():
 
     # ── Shared helpers ────────────────────────────────────────────────────────
     years_num = pd.to_numeric(df_csv["Date year"], errors="coerce")
-    this_year = datetime.datetime.now().year
 
     def author_rows(df):
         """One row per (item, author), with name variants merged."""
@@ -2849,6 +2886,44 @@ def render_dashboard():
         fig.update_layout(yaxis_title=None, xaxis_title=value_col, margin=dict(l=10, r=10, t=50, b=10))
         fig.update_traces(marker_color="#1f77b4")
         return fig
+
+    # ── Drill-through: click a bar to list the items behind it ────────────────
+    def clickable(fig, key, axis="x"):
+        """Draw a chart whose bars can be clicked; returns the labels of the clicked bars."""
+        event = st.plotly_chart(fig, use_container_width=True, on_select="rerun",
+                                selection_mode="points", key=key)
+        try:
+            points = event["selection"]["points"]
+        except (KeyError, TypeError):
+            points = []
+        return list(dict.fromkeys(p[axis] for p in points if p.get(axis) is not None))
+
+    def item_list(items, heading):
+        """Bordered list of items, newest first, each linking to its IntelArchive page."""
+        items = items.drop_duplicates(subset="Zotero link")
+        keys = items["Zotero link"].astype(str).str.rstrip("/").str.split("/").str[-1]
+        table = pd.DataFrame({
+            "Title": items["Title"],
+            "Author(s)": items["FirstName2"].fillna(""),
+            "Type": items["Publication type"],
+            "Published": items["Date published"].fillna(""),
+            "Source": items["Journal"].where(items["Publication type"] == "Journal article",
+                                             items["Publisher"]).fillna(""),
+            "Details": "https://intelligence.streamlit.app/?item=" + keys,
+        }).sort_values("Published", ascending=False)
+        with st.container(border=True):
+            st.markdown(f"**{heading}** · {len(table):,} item{'' if len(table) == 1 else 's'}")
+            st.dataframe(table, hide_index=True, use_container_width=True,
+                         height=min(420, 35 * len(table) + 38),
+                         column_config={
+                             "Title": st.column_config.TextColumn(width="large"),
+                             "Details": st.column_config.LinkColumn("Details", display_text="Open"),
+                         })
+            st.caption("Click another bar to change the list. Double-click the chart to clear it.")
+
+    def join_labels(labels):
+        labels = [str(l) for l in labels]
+        return labels[0] if len(labels) == 1 else ", ".join(labels[:-1]) + " and " + labels[-1]
 
     oa_known = df_csv[df_csv["OA status"].notna()].copy()
     oa_known["is_oa"] = oa_known["OA status"].astype(str).str.lower() == "true"
@@ -2874,9 +2949,11 @@ def render_dashboard():
         st.session_state["dash_section"] = "Overview"
     section = st.segmented_control("Dashboard section", sections, key="dash_section",
                                    label_visibility="collapsed") or "Overview"
+    st.caption(":material/touch_app: Click a bar in a chart to list the items behind it.")
 
     # ══ Overview ══════════════════════════════════════════════════════════════
     if section == "Overview":
+        drills = []
         col1, col2 = st.columns([3, 2])
         with col1:
             sel_years = f.get("years")
@@ -2891,7 +2968,11 @@ def render_dashboard():
                 fig = px.bar(df_month, x="Month", y="Items",
                              title=f"Items published in {sel_years[0]}, by month")
                 fig.update_layout(margin=dict(t=50, b=10))
-                st.plotly_chart(fig, use_container_width=True)
+                picked = clickable(fig, "dash_click_month")
+                if picked:
+                    month_no = pd.to_datetime(with_month["Date published"], errors="coerce").dt.strftime("%b")
+                    drills.append((with_month[month_no.isin(picked)],
+                                   f"Published in {join_labels(picked)} {sel_years[0]}"))
                 n_year_only = len(dated) - len(with_month)
                 if n_year_only:
                     st.caption(f"{n_year_only:,} of the {len(dated):,} items have only the year as their date, "
@@ -2902,14 +2983,21 @@ def render_dashboard():
                 df_year = df_year[df_year["Publication year"] <= this_year + 1]
                 fig = px.bar(df_year, x="Publication year", y="Items", title="Items by publication year")
                 fig.update_layout(margin=dict(t=50, b=10))
-                st.plotly_chart(fig, use_container_width=True)
+                picked = clickable(fig, "dash_click_year")
+                if picked:
+                    drills.append((df_csv[years_num.isin([int(y) for y in picked])],
+                                   f"Published in {join_labels(sorted(int(y) for y in picked))}"))
                 if sel_years and sel_years[0] == sel_years[1]:
                     st.caption("None of these items have a month in their date, so a monthly breakdown isn't possible.")
         with col2:
             df_types = (df_csv["Publication type"].value_counts()
                         .rename_axis("Publication type").reset_index(name="Items"))
-            st.plotly_chart(hbar(df_types, "Publication type", "Items", "Items by publication type", height=450),
-                            use_container_width=True)
+            picked = clickable(hbar(df_types, "Publication type", "Items", "Items by publication type", height=450),
+                               "dash_click_type", axis="y")
+            if picked:
+                drills.append((df_csv[df_csv["Publication type"].isin(picked)], join_labels(picked)))
+        for items, heading in drills:
+            item_list(items, heading)
 
         @st.fragment
         def inclusion_history():
@@ -2922,13 +3010,17 @@ def render_dashboard():
             counts["Total"] = counts["Items added"].cumsum()
             c1, c2 = st.columns(2)
             with c1:
-                st.plotly_chart(px.bar(counts, x="Period", y="Items added",
-                                       title=f"Items added per {'year' if interval == 'Yearly' else 'month'}"),
-                                use_container_width=True)
+                picked = clickable(px.bar(counts, x="Period", y="Items added",
+                                          title=f"Items added per {'year' if interval == 'Yearly' else 'month'}"),
+                                   f"dash_click_added_{interval}")
             with c2:
                 st.plotly_chart(px.line(counts, x="Period", y="Total", markers=interval == "Yearly",
                                         title="Total items in IntelArchive"),
                                 use_container_width=True)
+            if picked:
+                period = added.dt.strftime(fmt)
+                item_list(df_csv[period.isin([str(p) for p in picked])],
+                          f"Added to IntelArchive in {join_labels(picked)}")
         inclusion_history()
 
     # ══ Collections ═══════════════════════════════════════════════════════════
@@ -2947,9 +3039,9 @@ def render_dashboard():
                 if n_max > 1 else 1
             col1, col2 = st.columns(2)
             with col1:
-                st.plotly_chart(hbar(counts.head(number), "Collection", "Items",
-                                     f"Top {number} collections by number of items"),
-                                use_container_width=True)
+                picked = clickable(hbar(counts.head(number), "Collection", "Items",
+                                        f"Top {number} collections by number of items"),
+                                   "dash_click_collection", axis="y")
             with col2:
                 top = df_col["Collection_Name"].value_counts().head(number).index
                 growth = df_col[df_col["Collection_Name"].isin(top)].copy()
@@ -2963,6 +3055,9 @@ def render_dashboard():
                               title=f"Growth of the top {number} collections (cumulative, by publication year)")
                 fig.update_layout(legend=dict(orientation="h", y=-0.2), margin=dict(t=50))
                 st.plotly_chart(fig, use_container_width=True)
+            if picked:
+                names = df_col["Collection_Name"].map(remove_numbers)
+                item_list(df_col[names.isin(picked)], join_labels(picked))
         collections_section()
 
     # ══ Authors ═══════════════════════════════════════════════════════════════
@@ -2987,7 +3082,11 @@ def render_dashboard():
                 st.markdown(f"###### {title}")
                 st.dataframe(top, hide_index=True, use_container_width=True)
             else:
-                st.plotly_chart(hbar(top, "Author", "Publications", title), use_container_width=True)
+                picked = clickable(hbar(top, "Author", "Publications", title), "dash_click_author", axis="y")
+                if picked:
+                    rows = author_rows(df_a)
+                    item_list(rows[rows["Author_name"].isin(picked)],
+                              f"By {join_labels(picked)}" + ("" if type_choice == "All types" else f" ({type_choice.lower()}s)"))
 
             st.markdown("##### Single- and multi-authored publications",
                         help="Theses are left out, as they are single-authored by design.")
@@ -3034,6 +3133,7 @@ def render_dashboard():
             jours = (df_csv.loc[df_csv["Publication type"] == "Journal article", "Journal"].dropna()
                      .value_counts().head(number).rename_axis("Journal").reset_index(name="Articles"))
             col1, col2 = st.columns(2)
+            drills = []
             for col, df_p, label, value, title in (
                 (col1, pubs, "Publisher", "Items", f"Top {number} publishers"),
                 (col2, jours, "Journal", "Articles", f"Top {number} journals"),
@@ -3045,7 +3145,12 @@ def render_dashboard():
                         st.markdown(f"###### {title}")
                         st.dataframe(df_p, hide_index=True, use_container_width=True)
                     else:
-                        st.plotly_chart(hbar(df_p, label, value, title), use_container_width=True)
+                        picked = clickable(hbar(df_p, label, value, title), f"dash_click_{label.lower()}", axis="y")
+                        if picked:
+                            src = df_csv if label == "Publisher" else df_csv[df_csv["Publication type"] == "Journal article"]
+                            drills.append((src[src[label].isin(picked)], join_labels(picked)))
+            for items, heading in drills:
+                item_list(items, heading)
         publishers_section()
 
     # ══ Open access & citations ═══════════════════════════════════════════════
@@ -3080,15 +3185,23 @@ def render_dashboard():
                              title="Share of items that are open access (last 20 years)")
                 fig.update_traces(marker_color="green")
                 fig.update_yaxes(range=[0, 100])
-                st.plotly_chart(fig, use_container_width=True)
+                picked_oa = clickable(fig, "dash_click_oa")
             with col2:
                 fig = px.bar(by_year, x="Year", y="Cited", hover_data={"cited": True, "items": True},
                              labels={"Cited": "% cited", "cited": "Cited items", "items": "Items"},
                              title="Share of items cited at least once (last 20 years)")
                 fig.update_traces(marker_color="#17becf")
                 fig.update_yaxes(range=[0, 100])
-                st.plotly_chart(fig, use_container_width=True)
+                picked_cited = clickable(fig, "dash_click_cited")
             st.caption("Recent items have had less time to be cited, so the cited share naturally drops in the latest years.")
+            if picked_oa:
+                yrs = [int(y) for y in picked_oa]
+                item_list(df_y[df_y["is_oa"] & df_y["Year"].isin(yrs)],
+                          f"Open access items published in {join_labels(sorted(yrs))}")
+            if picked_cited:
+                yrs = [int(y) for y in picked_cited]
+                item_list(df_y[df_y["is_cited"] & df_y["Year"].isin(yrs)],
+                          f"Cited items published in {join_labels(sorted(yrs))}")
 
     # ══ Topics ════════════════════════════════════════════════════════════════
     elif section == "Topics":
