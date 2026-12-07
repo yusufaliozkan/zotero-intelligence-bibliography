@@ -1271,7 +1271,39 @@ def render_smart_search():
 
 # The open tab is kept in the address bar (?tab=Dashboard), so the Dashboard can be linked to.
 # Labels are plain words because the link uses them as they are.
-tab1, tab2 = st.tabs(["Publications", "Dashboard"], key="tab", bind="query-params")
+LINKED_WIDGET_PARAMS = {"tab", "section"}   # kept in the address by Streamlit itself
+
+
+def publications_open():
+    return st.session_state.get("tab", "Publications") == "Publications"
+
+
+def set_search_link(params):
+    """Put a search in the address, but only while the Publications tab is open."""
+    if publications_open():
+        st.query_params.from_dict(params)
+
+
+def clear_search_link():
+    if publications_open():
+        st.query_params.clear()
+
+
+def on_tab_change():
+    """Moving to the Dashboard sets the search part of the address aside; coming back restores it."""
+    if st.session_state.get("tab") == "Dashboard":
+        saved = {k: st.query_params.get_all(k) for k in list(st.query_params.keys())
+                 if k not in LINKED_WIDGET_PARAMS}
+        st.session_state["search_link_saved"] = saved
+        for k in saved:
+            del st.query_params[k]
+    else:
+        for k, v in st.session_state.pop("search_link_saved", {}).items():
+            st.query_params[k] = v if len(v) > 1 else v[0]
+
+
+tab1, tab2 = st.tabs(["Publications", "Dashboard"], key="tab", bind="query-params",
+                     on_change=on_tab_change)
 
 # ════════════════════════════════════════════════════════════════════════
 # TAB 1
@@ -1451,7 +1483,7 @@ with tab1:
                 # Clear any non-keyword params when switching to keyword search
                 non_keyword_params = {"author", "collection", "type", "journal", "year_from", "year_to"}
                 if any(k in st.query_params for k in non_keyword_params):
-                    st.query_params.clear()
+                    clear_search_link()
                 # Clear stale session state
                 for key in ["auth_types", "auth_sort", "report_author_state",
                             "col_types", "col_sort", "type_sort",
@@ -1465,9 +1497,9 @@ with tab1:
                         params = {"mode": "smart"}
                         if st.session_state.get("smart_query", "").strip():
                             params["smart_query"] = st.session_state["smart_query"].strip()
-                        st.query_params.from_dict(params)
+                        set_search_link(params)
                     else:
-                        st.query_params.clear()
+                        clear_search_link()
                         for k in ("search_term", "search_term_input", "search_in"):
                             st.session_state.pop(k, None)
 
@@ -1529,17 +1561,26 @@ with tab1:
                         return params
 
                     def sync_filter_params():
-                        st.query_params.from_dict(keyword_params())
+                        set_search_link(keyword_params())
 
                     def clear_kw_filters():
                         for k in KW_FILTER_KEYS:
                             st.session_state.pop(k, None)
 
+                    def reset_kw_filters():
+                        """Reset button: clear every result filter, keep the search itself."""
+                        for key in ("kw_types", "kw_journals", "kw_collections"):
+                            st.session_state[key] = []
+                        st.session_state["kw_cited"] = st.session_state["kw_oa"] = False
+                        if st.session_state.get("kw_years_full"):
+                            st.session_state["kw_years"] = tuple(st.session_state["kw_years_full"])
+                        sync_filter_params()
+
                     def update_search_params():
                         st.session_state.search_term = st.session_state.search_term_input
                         clear_kw_filters()   # a new search starts without filters
                         st.session_state.pop("kw_filters_for", None)
-                        st.query_params.from_dict(keyword_params())
+                        set_search_link(keyword_params())
 
                     for k, default in [("search_term",       qp.get("query",     "")),
                                         ("search_in",         qp.get("search_in", "Title")),
@@ -1642,12 +1683,22 @@ with tab1:
                                 st.multiselect("Collection", collections, key="kw_collections",
                                                format_func=remove_numbers, placeholder="Any collection",
                                                on_change=sync_filter_params)
-                            g1, g2, _ = st.columns([1, 1, 4])
+                            yr_now, yr_all = st.session_state.get("kw_years"), st.session_state.get("kw_years_full")
+                            any_filter = bool(
+                                st.session_state.get("kw_types") or st.session_state.get("kw_journals")
+                                or st.session_state.get("kw_collections") or st.session_state.get("kw_cited")
+                                or st.session_state.get("kw_oa")
+                                or (yr_now and yr_all and tuple(yr_now) != tuple(yr_all)))
+                            g1, g2, g3, _ = st.columns([1.5, 1.7, 1.1, 1.7], vertical_alignment="center")
                             with g1:
                                 st.checkbox("Cited items only", key="kw_cited", on_change=sync_filter_params)
                             with g2:
                                 st.checkbox("Open access only", key="kw_oa", on_change=sync_filter_params,
                                             help="Items with a DOI that OpenAlex lists as open access")
+                            with g3:
+                                st.button("Reset", key="kw_reset_filters", on_click=reset_kw_filters,
+                                          icon=":material/restart_alt:", disabled=not any_filter,
+                                          help="Clear all the filters above and show every result again")
 
                         cs1, cs2, cs3, cs4 = st.columns(4)
                         with cs1:
@@ -1790,7 +1841,7 @@ with tab1:
                             # Update URL without triggering extra rerun by checking against URL directly
                             current_url_report = st.query_params.get("report", "0") == "1"
                             if on != current_url_report:
-                                st.query_params.from_dict(keyword_params())
+                                set_search_link(keyword_params())
 
                             link = "https://intelligence.streamlit.app/?" + urlencode(keyword_params(), doseq=True)
                             st.caption(f"🔗 Shareable link: [{link}]({link})")
@@ -1885,7 +1936,7 @@ with tab1:
 
                     # ── Only update URL if slug has changed ───────────────────────
                     if st.query_params.get("author_preview", "") != slug:
-                        st.query_params.from_dict({"author_preview": slug})
+                        set_search_link({"author_preview": slug})
 
                     preview_link = f"{BASE_URL}/?author_preview={slug}"
                     st.caption(f"🔗 Shareable link: [{preview_link}]({preview_link})")
@@ -1992,9 +2043,9 @@ with tab1:
                     if selected_col:
                         col_key = df_csv_col[df_csv_col["Collection_Name"] == selected_col]["Collection_Key"].iloc[0]
                         if st.query_params.get("collection_preview", "") != col_key:
-                            st.query_params.from_dict({"collection_preview": col_key})
+                            set_search_link({"collection_preview": col_key})
                     else:
-                        st.query_params.clear()
+                        clear_search_link()
 
                     if not selected_col:
                         st.write("Pick a collection to see items")
@@ -2084,12 +2135,12 @@ with tab1:
                     )
 
                     if selected_type:
-                        st.query_params.from_dict({"type": selected_type})
+                        set_search_link({"type": selected_type})
                         encoded = selected_type.replace(" ", "+")
                         link    = f"https://intelligence.streamlit.app/?type={encoded}"
                         st.caption(f"🔗 Shareable link: [{link}]({link})")
                     else:
-                        st.query_params.clear()
+                        clear_search_link()
 
                     if not selected_type:
                         st.write("Pick a publication type to see items")
@@ -2212,11 +2263,11 @@ with tab1:
                     if selected_journal:
                         guid = journal_to_guid(selected_journal)
                         if st.query_params.get("journal", "") != guid:
-                            st.query_params.from_dict({"journal": guid})
+                            set_search_link({"journal": guid})
                         link = f"{BASE_URL}/?journal={guid}"
                         st.caption(f"🔗 Shareable link: [{link}]({link})")
                     else:
-                        st.query_params.clear()
+                        clear_search_link()
 
                     if not selected_journal:
                         st.write("Pick a journal name to see items")
@@ -2363,7 +2414,7 @@ with tab1:
                             "Publication years between:", min_y, max_y,
                             key="year_slider",
                         )
-                        st.query_params.from_dict({"year_from": str(years[0]), "year_to": str(years[1])})
+                        set_search_link({"year_from": str(years[0]), "year_to": str(years[1])})
                         link = f"https://intelligence.streamlit.app/?year_from={years[0]}&year_to={years[1]}"
                         st.caption(f"🔗 Shareable link: [{link}]({link})")
                         df_all = df_all[(df_all["Date year"] >= years[0]) & (df_all["Date year"] <= years[1])]
@@ -2430,7 +2481,7 @@ with tab1:
                             params = {"year_from": str(years[0]), "year_to": str(years[1])}
                             if on:
                                 params["report"] = "1"
-                            st.query_params.from_dict(params)
+                            set_search_link(params)
 
                         link = f"https://intelligence.streamlit.app/?year_from={years[0]}&year_to={years[1]}{'&report=1' if on else ''}"
                         st.caption(f"🔗 Shareable link: [{link}]({link})")
@@ -2465,7 +2516,7 @@ with tab1:
             # 6 – CITED PAPERS
             # ================================================================
             elif search_option == 6:
-                st.query_params.clear()
+                clear_search_link()
                 st.subheader("Cited items in the library", anchor=False, divider="blue")
 
                 @st.fragment
@@ -2707,7 +2758,7 @@ with tab1:
             with st.expander("Collections", expanded=True):
                 for label, key in SIDEBAR_COLLECTIONS:
                     if st.button(label):
-                        st.query_params.from_dict({"collection": key})
+                        set_search_link({"collection": key})
                         st.rerun()
 
         collection_buttons()
