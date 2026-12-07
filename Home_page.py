@@ -2815,10 +2815,10 @@ def render_dashboard():
                          format_func=period_label,
                          help="Choose a preset, or pick Custom range and set the years on the slider below. "
                               "Moving the slider switches to Custom range automatically.")
-            # Full width, with a little room on the right so the end year isn't cut off
-            sc, _ = st.columns([40, 1])
-            with sc:
-                st.slider("Custom range of publication years", min_y, max_y, key="dash_years")
+                # Narrower than the column, so the end year label isn't cut off at the edge
+                sc, _ = st.columns([5, 1])
+                with sc:
+                    st.slider("Custom range", min_y, max_y, key="dash_years")
             b1, b2, _ = st.columns([1, 1, 5])
             with b1:
                 st.form_submit_button("Apply filters", type="primary", on_click=apply_dashboard_filters)
