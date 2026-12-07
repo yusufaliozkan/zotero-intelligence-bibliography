@@ -3290,12 +3290,7 @@ def render_dashboard():
 
 with tab2:
     st.header("Dashboard", anchor=False)
-    on_main_dashboard = st.toggle(":material/dashboard: Display dashboard")
-
-    if on_main_dashboard:
-        render_dashboard()
-    else:
-        st.info("Toggle to see the dashboard!")
+    render_dashboard()
 
 
 st.write("---")
