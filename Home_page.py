@@ -2,6 +2,7 @@ from pyzotero import zotero
 import pandas as pd
 import streamlit as st
 import numpy as np
+import os
 import altair as alt
 from datetime import date
 import datetime
@@ -853,6 +854,36 @@ def load_data():
     df_book_reviews = read_data_csv("book_reviews.csv")
     return df_dedup, df_duplicated, df_authors, df_book_reviews
     
+# ── Similar publications (item details page) ───────────────────────────────
+@st.cache_resource(show_spinner=False)
+def similar_publications_index(data_version):
+    """Word-frequency (TF-IDF) model of every title and abstract, built once and shared by all visitors.
+    data_version is the data file's modification time, so new data triggers a rebuild."""
+    from sklearn.feature_extraction.text import TfidfVectorizer
+    df = pd.read_csv("all_items.csv")   # read directly: the version in memory must match data_version
+    df["_text"] = (df["Title"].fillna("") + " " + df["Abstract"].fillna("")).str.strip()
+    df = df[df["_text"].str.len() > 10].drop_duplicates("Zotero link").reset_index(drop=True)
+    vectorizer = TfidfVectorizer(stop_words="english", max_features=5000, ngram_range=(1, 2))
+    return df, vectorizer, vectorizer.fit_transform(df["_text"])
+
+
+def get_related_publications(row, top_n=5):
+    """The top_n items whose title and abstract are most similar to this one."""
+    from sklearn.metrics.pairwise import cosine_similarity
+    current_text = f"{row.get('Title', '')} {row.get('Abstract', '')}".strip()
+    if not current_text:
+        return pd.DataFrame()
+    df, vectorizer, matrix = similar_publications_index(os.path.getmtime("all_items.csv"))
+    if df.empty:
+        return pd.DataFrame()
+    scores = cosine_similarity(vectorizer.transform([current_text]), matrix).flatten()
+    scores[(df["Zotero link"] == row.get("Zotero link", "")).to_numpy()] = -1   # never suggest the item itself
+    top = np.argsort(scores)[::-1][:top_n]
+    top_df = df.iloc[top].copy()
+    top_df["_score"] = scores[top]
+    return top_df[top_df["_score"] > 0]
+
+
 # ── Collection profile page ──────────────────────────────────────────────────
 collection_profile_key = st.query_params.get("collection", "")
 
@@ -1039,60 +1070,8 @@ if item_key:
     st.divider()
     st.markdown("**Similar publications:**")
 
-    def get_related_publications(row, df, top_n=5):
-        from sklearn.feature_extraction.text import TfidfVectorizer
-        from sklearn.metrics.pairwise import cosine_similarity
-        import numpy as np
-
-        # Combine title and abstract for the current item
-        current_text = f"{row.get('Title', '')} {row.get('Abstract', '')}".strip()
-        if not current_text:
-            return pd.DataFrame()
-
-        # Combine title and abstract for all items
-        df = df.copy()
-        df["_text"] = (
-            df["Title"].fillna("") + " " + df["Abstract"].fillna("")
-        ).str.strip()
-
-        # Remove the current item
-        current_zotero = row.get("Zotero link", "")
-        df = df[df["Zotero link"] != current_zotero].reset_index(drop=True)
-
-        # Filter out items with no text
-        df = df[df["_text"].str.len() > 10].reset_index(drop=True)
-
-        if df.empty:
-            return pd.DataFrame()
-
-        # TF-IDF vectorisation
-        all_texts = [current_text] + df["_text"].tolist()
-        try:
-            vectorizer = TfidfVectorizer(
-                stop_words="english",
-                max_features=5000,
-                ngram_range=(1, 2),
-            )
-            tfidf_matrix = vectorizer.fit_transform(all_texts)
-        except Exception:
-            return pd.DataFrame()
-
-        # Cosine similarity between current item and all others
-        current_vec = tfidf_matrix[0]
-        other_vecs  = tfidf_matrix[1:]
-        scores = cosine_similarity(current_vec, other_vecs).flatten()
-
-        # Get top N
-        top_indices = np.argsort(scores)[::-1][:top_n]
-        top_df = df.iloc[top_indices].copy()
-        top_df["_score"] = scores[top_indices]
-        top_df = top_df[top_df["_score"] > 0]
-
-        return top_df
-
     with st.spinner("Finding related publications..."):
-        df_all_items = read_data_csv("all_items.csv")
-        related = get_related_publications(row, df_all_items, top_n=5)
+        related = get_related_publications(row, top_n=5)
 
     if not related.empty:
         reviews_map_rel = load_reviews_map()
