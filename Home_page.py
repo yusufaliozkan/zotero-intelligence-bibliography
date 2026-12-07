@@ -1269,28 +1269,9 @@ def render_smart_search():
             st.caption("Mentions: " + ", ".join(w.capitalize() for w in row["mentions"]))
 
 
-# Dashboard sections and their link names (?dashboard=<slug>)
-DASHBOARD_SLUGS = {
-    "Overview": "overview",
-    "Collections": "collections",
-    "Authors": "authors",
-    "Publishers & journals": "publishers-journals",
-    "Open access & citations": "open-access-citations",
-    "Topics": "topics",
-}
-
-
-# A link to a dashboard section (?dashboard=authors) opens with the Dashboard tab first.
-# Decided once per visit, so the tabs never swap places while someone is using the page.
-if "dashboard_tab_first" not in st.session_state:
-    # Read now: the search code further down may rewrite the page's link parameters
-    link_slug = st.query_params.get("dashboard", "")
-    st.session_state["dashboard_tab_first"] = link_slug in DASHBOARD_SLUGS.values()
-    st.session_state["dashboard_link_section"] = {v: k for k, v in DASHBOARD_SLUGS.items()}.get(link_slug)
-if st.session_state["dashboard_tab_first"]:
-    tab2, tab1 = st.tabs(["📊 Dashboard", "📑 Publications"])
-else:
-    tab1, tab2 = st.tabs(["📑 Publications", "📊 Dashboard"])
+# The open tab is kept in the address bar (?tab=Dashboard), so the Dashboard can be linked to.
+# Labels are plain words because the link uses them as they are.
+tab1, tab2 = st.tabs(["Publications", "Dashboard"], key="tab", bind="query-params")
 
 # ════════════════════════════════════════════════════════════════════════
 # TAB 1
@@ -1460,8 +1441,7 @@ with tab1:
                 options=list(OPTION_MAP.keys()),
                 format_func=lambda o: OPTION_MAP[o],
                 selection_mode="single",
-                default=st.session_state["search_pills"],
-                key="search_pills",
+                key="search_pills",  # starting value comes from session state, set just above
             )
 
             # ================================================================
@@ -2964,21 +2944,14 @@ def render_dashboard():
               help="Items added to IntelArchive this calendar year.")
 
     # ── Section switcher: only the chosen section is drawn ────────────────────
-    sections = list(DASHBOARD_SLUGS)
-    if st.session_state.get("dash_section") not in sections:
-        # First visit to the dashboard: open the section named in the link, if any
-        st.session_state["dash_section"] = st.session_state.get("dashboard_link_section") or "Overview"
-        if st.session_state.get("dashboard_link_section"):
-            # Put the section back in the address bar, in case the search code cleared it
-            st.query_params["dashboard"] = DASHBOARD_SLUGS[st.session_state["dash_section"]]
-
-    def on_section_change():
-        chosen = st.session_state.get("dash_section") or "Overview"
-        st.query_params["dashboard"] = DASHBOARD_SLUGS[chosen]
-
-    section = st.segmented_control("Dashboard section", sections, key="dash_section",
-                                   label_visibility="collapsed", on_change=on_section_change) or "Overview"
-    section_link = f"https://intelligence.streamlit.app/?dashboard={DASHBOARD_SLUGS[section]}"
+    sections = ["Overview", "Collections", "Authors", "Publishers & journals",
+                "Open access & citations", "Topics"]
+    # Kept in the address bar too (&section=Authors); Overview is the default and isn't shown
+    section = st.segmented_control("Dashboard section", sections, key="section", default="Overview",
+                                   required=True, bind="query-params",
+                                   label_visibility="collapsed") or "Overview"
+    section_link = "https://intelligence.streamlit.app/?" + urlencode(
+        {"tab": "Dashboard", **({"section": section} if section != "Overview" else {})})
     st.caption(f":material/touch_app: Click a bar in a chart to list the items behind it. "
                f"· :material/link: [Link to this section]({section_link})")
 
@@ -3320,8 +3293,10 @@ def render_dashboard():
 
 
 with tab2:
-    st.header("Dashboard", anchor=False)
-    render_dashboard()
+    # Built only while the Dashboard tab is open, so the Publications tab doesn't pay for it
+    if tab2.open:
+        st.header("Dashboard", anchor=False)
+        render_dashboard()
 
 
 st.write("---")
