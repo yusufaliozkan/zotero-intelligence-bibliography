@@ -22,7 +22,6 @@ def download_nltk():
 download_nltk()  # only runs once across all sessions
 import pydeck as pdk
 from countryinfo import CountryInfo
-from streamlit_theme import st_theme
 from st_keyup import st_keyup
 from urllib.parse import urlencode
 import json
@@ -73,7 +72,8 @@ pd.set_option("display.max_colwidth", None)
 zot = zotero.Zotero(library_id, library_type)
 
 # ── Theme-aware logo ────────────────────────────────────────────────────────
-theme = st_theme()
+# Streamlit reports the light/dark theme itself: no extra page run, unlike the old theme add-on
+theme = {"base": st.context.theme.type}
 image_path = (
     "images/01_logo/IntelArchive_Digital_Logo_Colour-Negative.svg"
     if theme and theme.get("base") == "dark"
