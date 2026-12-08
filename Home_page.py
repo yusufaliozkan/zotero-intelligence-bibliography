@@ -1284,6 +1284,14 @@ def on_tab_change():
 tab1, tab2 = st.tabs(["Publications", "Dashboard"], key="tab", bind="query-params",
                      on_change=on_tab_change)
 
+# A dashboard section only belongs in the address while the Dashboard is open: remove any leftover
+# (e.g. from a refresh, a bookmark or the browser's history) while Publications is showing.
+if publications_open() and "section" in st.query_params:
+    try:
+        del st.query_params["section"]
+    except Exception:
+        pass
+
 # ════════════════════════════════════════════════════════════════════════
 # TAB 1
 # ════════════════════════════════════════════════════════════════════════
