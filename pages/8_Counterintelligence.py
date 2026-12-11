@@ -15,6 +15,7 @@ import matplotlib.pyplot as plt
 import nltk
 from shared_utils import ensure_nltk_data
 from collection_dashboard import render_collection_dashboard
+from item_lists import render_item_list, render_bibliography
 ensure_nltk_data()  # only the small NLTK data the page needs, downloaded once per server
 from nltk.corpus import stopwords
 from wordcloud import WordCloud
@@ -227,90 +228,7 @@ with st.spinner('Retrieving data & updating dashboard...'):
                 df_collections = df_collections.reset_index()
 
             if view == 'Basic list':
-                articles_list = []  # Store articles in a list
-                for index, row in df_collections.iterrows():
-                    formatted_entry = format_entry(row, reviews_map=reviews_map)  # Assuming format_entry() is a function formatting each row
-                    articles_list.append(formatted_entry)        
-                
-                for index, row in df_collections.iterrows():
-                    publication_type = row['Publication type']
-                    title = row['Title']
-                    authors = row['FirstName2']
-                    date_published = row['Date published']
-                    link_to_publication = row['Link to publication']
-                    zotero_link = row['Zotero link']
-
-                    if publication_type == 'Journal article':
-                        published_by_or_in = 'Published in'
-                        published_source = str(row['Journal']) if pd.notnull(row['Journal']) else ''
-                    elif publication_type == 'Book':
-                        published_by_or_in = 'Published by'
-                        published_source = str(row['Publisher']) if pd.notnull(row['Publisher']) else ''
-                    else:
-                        published_by_or_in = ''
-                        published_source = ''
-
-                    formatted_entry = (
-                        '**' + str(publication_type) + '**' + ': ' +
-                        str(title) + ' ' +
-                        '(by ' + '*' + str(authors) + '*' + ') ' +
-                        '(Publication date: ' + str(date_published) + ') ' +
-                        ('(' + published_by_or_in + ': ' + '*' + str(published_source) + '*' + ') ' if published_by_or_in else '') +
-                        '[[Publication link]](' + str(link_to_publication) + ') ' +
-                        '[[Zotero link]](' + str(zotero_link) + ')'
-                    )
-                                
-                with st.expander('**Basic list view**', expanded=True):
-
-                    if sort_by == 'Publication date :arrow_down:': # or df_collections['Citation'].sum() == 0:
-                        count = 1
-                        for index, row in df_collections.iterrows():
-                            formatted_entry = format_entry(row, reviews_map=reviews_map)
-                            st.write(f"{count}) {formatted_entry}")
-                            count += 1
-                            if display2:
-                                st.caption(row['Abstract']) 
-                    elif sort_by == 'Publication type': # or df_collections['Citation'].sum() == 0:
-                        df_collections = df_collections.sort_values(by=['Publication type'], ascending=True)
-                        current_type = None
-                        count_by_type = {}
-                        for index, row in df_collections.iterrows():
-                            if row['Publication type'] != current_type:
-                                current_type = row['Publication type']
-                                st.subheader(current_type)
-                                count_by_type[current_type] = 1
-                            formatted_entry = format_entry(row, reviews_map=reviews_map)
-                            st.write(f"{count_by_type[current_type]}) {formatted_entry}")
-                            count_by_type[current_type] += 1
-                            if display2:
-                                st.caption(row['Abstract'])
-                    elif sort_by =='Citation':
-                        if df_collections['Citation'].sum() == 0:
-                            count = 1
-                            for index, row in df_collections.iterrows():
-                                formatted_entry = format_entry(row, reviews_map=reviews_map)
-                                st.write(f"{count}) {formatted_entry}")
-                                count += 1
-                                if display2:
-                                    st.caption(row['Abstract'])
-                        else:
-                            df_collections = df_collections.sort_values(by=['Citation'], ascending=False)
-                            count = 1
-                            for index, row in df_collections.iterrows():
-                                formatted_entry = format_entry(row, reviews_map=reviews_map)
-                                st.write(f"{count}) {formatted_entry}")
-                                count += 1
-                                if display2:
-                                    st.caption(row['Abstract'])
-                    else: #elif sort_by == 'Date added :arrow_down:':
-                        df_collections = df_collections.sort_values(by=['Date added'], ascending=False)
-                        count = 1
-                        for index, row in df_collections.iterrows():
-                            formatted_entry = format_entry(row, reviews_map=reviews_map)
-                            st.write(f"{count}) {formatted_entry}")
-                            count += 1
-                            if display2:
-                                st.caption(row['Abstract']) 
+                render_item_list(df_collections, sort_by, display2, reviews_map, f'collection_{collection_name}')
             elif view == 'Table':
                 df_table_view = df_collections[['Publication type','Title','Date published','FirstName2', 'Abstract','Publisher','Journal', 'Citation', 'Collection_Name','Link to publication','Zotero link']]
                 df_table_view = df_table_view.rename(columns={'FirstName2':'Author(s)','Collection_Name':'Collection','Link to publication':'Publication link'})
@@ -329,23 +247,7 @@ with st.spinner('Retrieving data & updating dashboard...'):
                     df_collections = pd.merge(df_collections, df_zotero_id, on='zotero_item_key', how='left')
                     df_zotero_id = df_collections[['zotero_item_key']]
 
-                    def display_bibliographies(df):
-                        df['bibliography'] = df['bibliography'].fillna('').astype(str)
-                        all_bibliographies = ""
-                        for index, row in df.iterrows():
-                            # Add a horizontal line between bibliographies
-                            if index > 0:
-                                all_bibliographies += '<p><p>'
-                            
-                            # Display bibliography
-                            all_bibliographies += row['bibliography']
-
-                        st.markdown(all_bibliographies, unsafe_allow_html=True)
-
-                    # Streamlit app
-
-                    # Display bibliographies from df_collections DataFrame
-                    display_bibliographies(df_collections)
+                    render_bibliography(df_collections, f'collection_{collection_name}_bib')
 
 #UNTIL HERE
         with col2:
