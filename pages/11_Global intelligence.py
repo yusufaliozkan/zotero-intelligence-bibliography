@@ -35,6 +35,7 @@ set_page_config()
 
 # Long lists are shown 25 at a time (shared with the collection pages)
 from item_lists import render_item_list, render_bibliography
+from country_map import render_country_map, clicked_country
 st.title("Global intelligence", anchor=False) 
 
 with st.spinner('Retrieving data & updating dashboard...'):
@@ -625,55 +626,16 @@ with st.spinner('Retrieving data & updating dashboard...'):
                 country_pub_counts = df_countries_chart['Country'].value_counts().sort_values(ascending=False)
                 all_countries_df = pd.DataFrame({'Country': country_pub_counts.index, 'Publications': country_pub_counts.values})
 
-                # Each country shaded by its number of items (a choropleth map). The colour scale is
-                # logarithmic, so countries with a handful of items and those with hundreds both stand out.
+                # Each country shaded by its number of items (shared map, see country_map.py).
                 # Clicking a country opens its publications, like choosing it from the drop-down above.
-                @st.cache_data(show_spinner=False)
-                def country_iso3(name):
-                    manual = {"Russia": "RUS", "Turkey": "TUR"}   # names the standard list spells differently
-                    if name in manual:
-                        return manual[name]
-                    try:
-                        return pycountry.countries.lookup(name).alpha_3   # exact matches only: no guessing
-                    except LookupError:
-                        return None    # e.g. Yugoslavia, Kosovo: listed under the map instead
-
-                all_countries_df['ISO3'] = [country_iso3(c) for c in all_countries_df['Country']]
-                on_map = all_countries_df.dropna(subset=['ISO3']).copy()
-                not_on_map = all_countries_df[all_countries_df['ISO3'].isna()]
-                on_map['log_count'] = np.log10(on_map['Publications'])
-
                 def open_clicked_country():
-                    points = st.session_state.get('country_map', {}).get('selection', {}).get('points', [])
-                    if points and points[0].get('customdata'):
-                        country = points[0]['customdata'][0]
-                        if country in unique_countries:
-                            st.session_state.qp = country
-                            st.query_params.from_dict({'country': country})
+                    country = clicked_country('country_map')
+                    if country in unique_countries:
+                        st.session_state.qp = country
+                        st.query_params.from_dict({'country': country})
 
-                fig = px.choropleth(
-                    on_map, locations='ISO3', color='log_count', hover_name='Country',
-                    custom_data=['Country', 'Publications'],
-                    color_continuous_scale=['#fdd0a2', '#fd8d3c', '#d94801', '#7f2704'], projection='natural earth',
-                )
-                fig.update_traces(
-                    hovertemplate='<b>%{customdata[0]}</b><br>%{customdata[1]} items<extra></extra>',
-                    marker_line_color='white', marker_line_width=0.5,
-                )
-                ticks = [t for t in (1, 2, 5, 10, 20, 50, 100, 200, 500) if t <= max(on_map['Publications'].max(), 1)]
-                fig.update_geos(
-                    showframe=False, showcoastlines=False, showcountries=True, countrycolor='white',
-                    showland=True, landcolor='#e5e5e5', showocean=False, showlakes=False,
-                    bgcolor='rgba(0,0,0,0)', fitbounds='locations',
-                )
-                fig.update_layout(
-                    height=430, margin=dict(l=0, r=0, t=0, b=0), dragmode=False,
-                    paper_bgcolor='rgba(0,0,0,0)',
-                    coloraxis_colorbar=dict(title='Items', tickvals=np.log10(ticks), ticktext=[str(t) for t in ticks],
-                                            thickness=12, len=0.6),
-                )
-                st.plotly_chart(fig, use_container_width=True, key='country_map', on_select=open_clicked_country,
-                                selection_mode='points', config={'displayModeBar': False})
+                not_on_map = render_country_map(all_countries_df, 'Publications', 'items', key='country_map',
+                                                on_click=open_clicked_country)
                 note = ':material/touch_app: Click a country to see its publications.'
                 if not not_on_map.empty:
                     note += ' Not on the map (no present-day country shape): ' + ', '.join(
