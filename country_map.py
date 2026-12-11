@@ -31,9 +31,11 @@ def render_country_map(counts, count_col, unit, key, on_click=None, height=430):
     unit: the word shown on hover and in the scale, e.g. "items" or "mentions".
     on_click: optional function to run when a country is clicked; it can read the clicked
     country from st.session_state[key]. Returns the countries that couldn't be placed."""
-    data = counts[["Country", count_col]].copy()
+    data = counts[["Country", count_col] + (["ISO3"] if "ISO3" in counts.columns else [])].copy()
     data = data[data[count_col] > 0]
-    data["ISO3"] = [country_iso3(c) for c in data["Country"]]
+    looked_up = [country_iso3(c) for c in data["Country"]]
+    # use the code supplied with the data (countries.csv has one); otherwise look the name up
+    data["ISO3"] = data["ISO3"].where(data["ISO3"].notna(), looked_up) if "ISO3" in data.columns else looked_up
     data = data[data["ISO3"] != "ATA"]          # Antarctica: kept in tables, not drawn on the map
     on_map = data.dropna(subset=["ISO3"]).copy()
     not_on_map = data[data["ISO3"].isna()]

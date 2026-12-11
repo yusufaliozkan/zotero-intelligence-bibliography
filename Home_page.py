@@ -3258,7 +3258,8 @@ def render_dashboard():
         st.markdown("##### Countries mentioned in titles")
         df_countries = pd.read_csv("countries.csv")
         df_countries["Country"] = df_countries["Country"].replace("UK", "United Kingdom")
-        df_countries = df_countries.groupby("Country", as_index=False).sum()
+        agg = {"Count": "sum", **({"ISO3": "first"} if "ISO3" in df_countries.columns else {})}
+        df_countries = df_countries.groupby("Country", as_index=False).agg(agg)
         df_countries = df_countries.sort_values("Count", ascending=False).reset_index(drop=True)
         df_countries = df_countries.rename(columns={"Count": "Mentions"})
         # Each country shaded by how often titles mention it (shared map, see country_map.py)
