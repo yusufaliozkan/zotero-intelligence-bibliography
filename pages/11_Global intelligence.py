@@ -1,6 +1,6 @@
 from pyzotero import zotero
 import pandas as pd
-from shared_utils import read_data_csv
+from shared_utils import read_data_csv, parse_date_column
 import streamlit as st
 # from IPython.display import HTML
 import streamlit.components.v1 as components
@@ -12,9 +12,10 @@ import plotly.express as px
 import re
 import matplotlib.pyplot as plt
 import nltk
-nltk.download('all')
+from shared_utils import ensure_nltk_data
+from collection_dashboard import render_collection_dashboard
+ensure_nltk_data()  # only the small NLTK data the page needs, downloaded once per server
 from nltk.corpus import stopwords
-nltk.download('stopwords')
 from wordcloud import WordCloud
 from copyright import display_custom_license
 #import datetime as dt     
@@ -28,8 +29,13 @@ from events import evens_conferences
 from st_keyup import st_keyup
 from countryinfo import CountryInfo
 import pydeck as pdk
+import pycountry
 
 set_page_config()
+
+# Long lists are shown 25 at a time (shared with the collection pages)
+from item_lists import render_item_list, render_bibliography
+from country_map import render_country_map, clicked_country
 st.title("Global intelligence", anchor=False) 
 
 with st.spinner('Retrieving data & updating dashboard...'):
@@ -60,12 +66,7 @@ with st.spinner('Retrieving data & updating dashboard...'):
         pd.set_option('display.max_colwidth', None)
 
         # df_collections['Date published'] = pd.to_datetime(df_collections['Date published'],utc=True, errors='coerce').dt.tz_convert('Europe/London')
-        df_collections['Date published'] = (
-            df_collections['Date published']
-            .str.strip()
-            .apply(lambda x: pd.to_datetime(x, utc=True, errors='coerce').tz_convert('Europe/London'))
-        )
-        df_collections['Date published'] = df_collections['Date published'].dt.strftime('%Y-%m-%d')
+        df_collections['Date published'] = parse_date_column(df_collections['Date published'])  # fast, remembered
         df_collections['Date published'] = df_collections['Date published'].fillna('')
         df_collections['No date flag'] = df_collections['Date published'].isnull().astype(np.uint8)
         df_collections = df_collections.sort_values(by=['No date flag', 'Date published'], ascending=[True, True])
@@ -147,13 +148,8 @@ with st.spinner('Retrieving data & updating dashboard...'):
 
             container_metric = container_metric.metric(label='Number of items', value=num_items_collections, help=f'sources found for **{unique_items_count-1}** countries.')
 
-    df_countries['Date published'] = ( 
-        df_countries['Date published']
-        .str.strip()
-        .apply(lambda x: pd.to_datetime(x, utc=True, errors='coerce').tz_convert('Europe/London'))
-    )
+    df_countries['Date published'] = parse_date_column(df_countries['Date published'])  # fast, remembered
     # df_countries['Date published'] = pd.to_datetime(df_countries['Date published'],utc=True, errors='coerce').dt.tz_convert('Europe/London')
-    df_countries['Date published'] = df_countries['Date published'].dt.strftime('%Y-%m-%d')
     df_countries['Date published'] = df_countries['Date published'].fillna('')
     df_countries['No date flag'] = df_countries['Date published'].isnull().astype(np.uint8)
     df_countries = df_countries.sort_values(by=['No date flag', 'Date published'], ascending=[True, True])
@@ -177,6 +173,14 @@ with st.spinner('Retrieving data & updating dashboard...'):
     # Create selectbox to choose a country
     selected_country = st.selectbox('**Select a Country**', unique_countries, index=selected_country_index, on_change=update_params, key='qp')
 
+    def back_to_all_countries():
+        st.session_state.qp = ''
+        st.query_params.clear()
+
+    if selected_country:
+        st.button('All countries', icon=':material/arrow_back:', on_click=back_to_all_countries,
+                  help='Back to the world map and country overview')
+
     # Query_params handling based on selected country
     ix = 0
     if selected_country:
@@ -197,10 +201,11 @@ with st.spinner('Retrieving data & updating dashboard...'):
 
     st.divider()
 
-    st.subheader(f"{selected_country}")
-
-    # name = st.text_input("Enter keywords to search in title", key='name', placeholder='Search keyword(s)')#, debounce=250, key='name')
-    name = st_keyup("Enter keywords to search in title", key='name', placeholder='Search keyword(s)', debounce=500)#, debounce=250, key='name')
+    # The country heading and the title search only appear once a country is chosen
+    name = ''
+    if selected_country:
+        st.subheader(f"{selected_country}")
+        name = st_keyup("Enter keywords to search in title", key='name', placeholder='Search keyword(s)', debounce=500)
     if name:
         df_collections = df_collections[df_collections.Title.str.lower().str.contains(name.lower(), na=False)]
         df_countries = df_countries[df_countries.Title.str.lower().str.contains(name.lower(), na=False)]
@@ -230,15 +235,15 @@ with st.spinner('Retrieving data & updating dashboard...'):
                 container_pub_types = st.container()
                 container_download = st.container()
 
-    tab1, tab2 = st.tabs(['📑 Publications', '📊 Dashboard'])
+    tab1, tab2 = st.tabs(['📑 Publications', '📊 Dashboard'], key='page_tabs', on_change='rerun')
     with tab1:
         col1, col2 = st.columns([5,1.6])
         with col1:
             # Display the filtered DataFrame
             # THIS WAS THE PLACE WHERE FORMAT_ENTRY WAS LOCATED
             if not selected_country or selected_country=="":
-                st.warning('Please select a country from the dropdown menu above to see publications.')
-                st.divider()
+                st.info('Choose a country from the drop-down above, or click one on the map below, to see its publications.',
+                        icon=":material/public:")
             
             elif selected_country == 'All Countries':
                 with st.expander('Click to expand', expanded=True):
@@ -329,79 +334,7 @@ with st.spinner('Retrieving data & updating dashboard...'):
                     display2 = container_abstract.checkbox('Display abstracts', key='type_count2')
 
                     if view == 'Basic list':
-                        articles_list = []  # Store articles in a list
-                        for index, row in df_collections.iterrows():
-                            formatted_entry = format_entry(row, reviews_map=reviews_map)  # Assuming format_entry() is a function formatting each row
-                            articles_list.append(formatted_entry)        
-                        
-                        for index, row in df_collections.iterrows():
-                            publication_type = row['Publication type']
-                            title = row['Title']
-                            authors = row['FirstName2']
-                            date_published = row['Date published']
-                            link_to_publication = row['Link to publication']
-                            zotero_link = row['Zotero link']
-
-                            if publication_type == 'Journal article':
-                                published_by_or_in = 'Published in'
-                                published_source = str(row['Journal']) if pd.notnull(row['Journal']) else ''
-                            elif publication_type == 'Book':
-                                published_by_or_in = 'Published by'
-                                published_source = str(row['Publisher']) if pd.notnull(row['Publisher']) else ''
-                            else:
-                                published_by_or_in = ''
-                                published_source = ''
-
-                            formatted_entry = (
-                                '**' + str(publication_type) + '**' + ': ' +
-                                str(title) + ' ' +
-                                '(by ' + '*' + str(authors) + '*' + ') ' +
-                                '(Publication date: ' + str(date_published) + ') ' +
-                                ('(' + published_by_or_in + ': ' + '*' + str(published_source) + '*' + ') ' if published_by_or_in else '') +
-                                '[[Publication link]](' + str(link_to_publication) + ') ' +
-                                '[[Zotero link]](' + str(zotero_link) + ')'
-                            )                    
-
-                        if sort_by == 'Publication date :arrow_down:' or df_collections['Citation'].sum() == 0:
-                            count = 1
-                            for index, row in df_collections.iterrows():
-                                formatted_entry = format_entry(row, reviews_map=reviews_map)
-                                st.write(f"{count}) {formatted_entry}")
-                                count += 1
-                                if display2:
-                                    st.caption(row['Abstract']) 
-                        elif sort_by == 'Publication type' or df_collections['Citation'].sum() == 0:
-                            df_collections = df_collections.sort_values(by=['Publication type'], ascending=True)
-                            current_type = None
-                            count_by_type = {}
-                            for index, row in df_collections.iterrows():
-                                if row['Publication type'] != current_type:
-                                    current_type = row['Publication type']
-                                    st.subheader(current_type)
-                                    count_by_type[current_type] = 1
-                                formatted_entry = format_entry(row, reviews_map=reviews_map)
-                                st.write(f"{count_by_type[current_type]}) {formatted_entry}")
-                                count_by_type[current_type] += 1
-                                if display2:
-                                    st.caption(row['Abstract'])
-                        elif sort_by == 'Citation':
-                            df_collections = df_collections.sort_values(by=['Citation'], ascending=False)
-                            count = 1
-                            for index, row in df_collections.iterrows():
-                                formatted_entry = format_entry(row, reviews_map=reviews_map)
-                                st.write(f"{count}) {formatted_entry}")
-                                count += 1
-                                if display2:
-                                    st.caption(row['Abstract']) 
-                        else:
-                            df_collections = df_collections.sort_values(by=['Date added'], ascending=False)
-                            count = 1
-                            for index, row in df_collections.iterrows():
-                                formatted_entry = format_entry(row, reviews_map=reviews_map)
-                                st.write(f"{count}) {formatted_entry}")
-                                count += 1
-                                if display2:
-                                    st.caption(row['Abstract']) 
+                        render_item_list(df_collections, sort_by, display2, reviews_map, 'all_countries')
 
                     elif view == 'Table':
                         df_table_view = df_collections[['Publication type','Title','Date published','FirstName2', 'Abstract','Publisher','Journal', 'Citation', 'Collection_Name','Link to publication','Zotero link']]
@@ -425,23 +358,7 @@ with st.spinner('Retrieving data & updating dashboard...'):
                         df_collections = pd.merge(df_collections, df_zotero_id, on='zotero_item_key', how='left')
                         df_zotero_id = df_collections[['zotero_item_key']]
 
-                        def display_bibliographies(df):
-                            df['bibliography'] = df['bibliography'].fillna('').astype(str)
-                            all_bibliographies = ""
-                            for index, row in df.iterrows():
-                                # Add a horizontal line between bibliographies
-                                if index > 0:
-                                    all_bibliographies += '<p><p>'
-                                
-                                # Display bibliography
-                                all_bibliographies += row['bibliography']
-
-                            st.markdown(all_bibliographies, unsafe_allow_html=True)
-
-                        # Streamlit app
-
-                        # Display bibliographies from df_collections DataFrame
-                        display_bibliographies(df_collections)
+                        render_bibliography(df_collections, 'all_countries_bib')
 
 
             else:
@@ -469,8 +386,6 @@ with st.spinner('Retrieving data & updating dashboard...'):
 
                     sort_by = st.radio('Sort by:', ('Publication date :arrow_down:', 'Publication type',  'Citation', 'Date added :arrow_down:',), horizontal=True)
                     display2 = container_abstract.checkbox('Display abstracts', key='type_country_2')
-
-                    articles_list = []  # Store articles in a list
 
                     true_count = df_countries[df_countries['Publication type']=='Journal article']['OA status'].sum()
                     total_count = len(df_countries[df_countries['Publication type']=='Journal article'])
@@ -534,79 +449,8 @@ with st.spinner('Retrieving data & updating dashboard...'):
                         container_publication_ratio.metric(label='Collaboration ratio', value=f'{(collaboration_ratio)}%', help='Ratio of multiple-authored papers')
 
                         
-                    if view == 'Basic list':    
-                        for index, row in df_countries.iterrows():
-                            formatted_entry = format_entry(row, reviews_map=reviews_map)  # Assuming format_entry() is a function formatting each row
-                            articles_list.append(formatted_entry)        
-                        
-                        for index, row in df_countries.iterrows():
-                            publication_type = row['Publication type']
-                            title = row['Title']
-                            authors = row['FirstName2']
-                            date_published = row['Date published']
-                            link_to_publication = row['Link to publication']
-                            zotero_link = row['Zotero link']
-
-                            if publication_type == 'Journal article':
-                                published_by_or_in = 'Published in'
-                                published_source = str(row['Journal']) if pd.notnull(row['Journal']) else ''
-                            elif publication_type == 'Book':
-                                published_by_or_in = 'Published by'
-                                published_source = str(row['Publisher']) if pd.notnull(row['Publisher']) else ''
-                            else:
-                                published_by_or_in = ''
-                                published_source = ''
-
-                            formatted_entry = (
-                                '**' + str(publication_type) + '**' + ': ' +
-                                str(title) + ' ' +
-                                '(by ' + '*' + str(authors) + '*' + ') ' +
-                                '(Publication date: ' + str(date_published) + ') ' +
-                                ('(' + published_by_or_in + ': ' + '*' + str(published_source) + '*' + ') ' if published_by_or_in else '') +
-                                '[[Publication link]](' + str(link_to_publication) + ') ' +
-                                '[[Zotero link]](' + str(zotero_link) + ')'
-                            )
-
-                        if sort_by == 'Publication date :arrow_down:' or df_countries['Citation'].sum() == 0:
-                            count = 1
-                            for index, row in df_countries.iterrows():
-                                formatted_entry = format_entry(row, reviews_map=reviews_map)
-                                st.write(f"{count}) {formatted_entry}")
-                                count += 1
-                                if display2:
-                                    st.caption(row['Abstract']) 
-                        elif sort_by == 'Publication type' or df_countries['Citation'].sum() == 0:
-                            df_countries = df_countries.sort_values(by=['Publication type'], ascending=True)
-                            current_type = None
-                            count_by_type = {}
-                            for index, row in df_countries.iterrows():
-                                if row['Publication type'] != current_type:
-                                    current_type = row['Publication type']
-                                    st.subheader(current_type)
-                                    count_by_type[current_type] = 1
-                                formatted_entry = format_entry(row, reviews_map=reviews_map)
-                                st.write(f"{count_by_type[current_type]}) {formatted_entry}")
-                                count_by_type[current_type] += 1
-                                if display2:
-                                    st.caption(row['Abstract'])
-                        elif sort_by == 'Citation':
-                            df_countries = df_countries.sort_values(by=['Citation'], ascending=False)
-                            count = 1
-                            for index, row in df_countries.iterrows():
-                                formatted_entry = format_entry(row, reviews_map=reviews_map)
-                                st.write(f"{count}) {formatted_entry}")
-                                count += 1
-                                if display2:
-                                    st.caption(row['Abstract']) 
-                        else:
-                            df_countries = df_countries.sort_values(by=['Date added'], ascending=False)
-                            count = 1
-                            for index, row in df_collections.iterrows():
-                                formatted_entry = format_entry(row, reviews_map=reviews_map)
-                                st.write(f"{count}) {formatted_entry}")
-                                count += 1
-                                if display2:
-                                    st.caption(row['Abstract']) 
+                    if view == 'Basic list':
+                        render_item_list(df_countries, sort_by, display2, reviews_map, f'country_{selected_country}')
                     elif view == 'Table':
                         df_table_view = df_countries[['Publication type','Title','Date published','FirstName2', 'Abstract','Publisher','Journal', 'Citation', 'Collection_Name','Link to publication','Zotero link']]
                         df_table_view = df_table_view.rename(columns={'FirstName2':'Author(s)','Collection_Name':'Collection','Link to publication':'Publication link'})
@@ -629,282 +473,235 @@ with st.spinner('Retrieving data & updating dashboard...'):
                         df_countries = pd.merge(df_countries, df_zotero_id, on='zotero_item_key', how='left')
                         df_zotero_id = df_countries[['zotero_item_key']]
 
-                        def display_bibliographies(df):
-                            df['bibliography'] = df['bibliography'].fillna('').astype(str)
-                            all_bibliographies = ""
-                            for index, row in df.iterrows():
-                                # Add a horizontal line between bibliographies
-                                if index > 0:
-                                    all_bibliographies += '<p><p>'
-                                
-                                # Display bibliography
-                                all_bibliographies += row['bibliography']
-
-                            st.markdown(all_bibliographies, unsafe_allow_html=True)
-
-                        # Streamlit app
-
-                        # Display bibliographies from df_collections DataFrame
-                        display_bibliographies(df_countries)                        
-            df_continent['Date published'] = pd.to_datetime(df_continent['Date published'],utc=True, errors='coerce').dt.tz_convert('Europe/London')
-            df_continent['Date published'] = df_continent['Date published'].dt.strftime('%Y-%m-%d')
-            df_continent['Date published'] = df_continent['Date published'].fillna('')
-            df_continent['No date flag'] = df_continent['Date published'].isnull().astype(np.uint8)
-            df_continent = df_continent.sort_values(by=['No date flag', 'Date published'], ascending=[True, True])
-            df_continent = df_continent.sort_values(by=['Date published'], ascending=False)
-            df_continent = df_continent.drop_duplicates(subset=['Continent', 'Zotero link'])
-            df_continent = df_continent.reset_index(drop=True)
-            unique_continents = sorted(df_continent['Continent'].unique())
-            unique_continents =  [''] + list(unique_continents)  # Added 'All Countries' option
+                        render_bibliography(df_countries, f'country_{selected_country}_bib')
+            # The world overview (map and country charts) is the landing view: shown only until a country is chosen
+            if not selected_country:
+                df_continent['Date published'] = pd.to_datetime(df_continent['Date published'],utc=True, errors='coerce').dt.tz_convert('Europe/London')
+                df_continent['Date published'] = df_continent['Date published'].dt.strftime('%Y-%m-%d')
+                df_continent['Date published'] = df_continent['Date published'].fillna('')
+                df_continent['No date flag'] = df_continent['Date published'].isnull().astype(np.uint8)
+                df_continent = df_continent.sort_values(by=['No date flag', 'Date published'], ascending=[True, True])
+                df_continent = df_continent.sort_values(by=['Date published'], ascending=False)
+                df_continent = df_continent.drop_duplicates(subset=['Continent', 'Zotero link'])
+                df_continent = df_continent.reset_index(drop=True)
+                unique_continents = sorted(df_continent['Continent'].unique())
+                unique_continents =  [''] + list(unique_continents)  # Added 'All Countries' option
 
 
-            # # Function to update query_params based on selected country
-            # def update_params2():
-            #     if st.session_state.qt:
-            #         st.query_params.from_dict({'country': st.session_state.qt})
+                # # Function to update query_params based on selected country
+                # def update_params2():
+                #     if st.session_state.qt:
+                #         st.query_params.from_dict({'country': st.session_state.qt})
 
-            # # Retrieve query_params and initialize selected_country
-            # query_params2 = st.query_params
-            # selected_continent = query_params2.get('continent', '')  # Use .get() to handle None gracefully
+                # # Retrieve query_params and initialize selected_country
+                # query_params2 = st.query_params
+                # selected_continent = query_params2.get('continent', '')  # Use .get() to handle None gracefully
 
-            # # Calculate selected_country_index to set the initial index of the selectbox
-            # selected_continent_index = unique_continents.index(selected_continent) if selected_continent in unique_continents else 0
+                # # Calculate selected_country_index to set the initial index of the selectbox
+                # selected_continent_index = unique_continents.index(selected_continent) if selected_continent in unique_continents else 0
 
-            # # Create selectbox to choose a country
-            # selected_continent = st.selectbox('Select a Continent', unique_continents, index=selected_continent_index, on_change=update_params2, key='qt')
+                # # Create selectbox to choose a country
+                # selected_continent = st.selectbox('Select a Continent', unique_continents, index=selected_continent_index, on_change=update_params2, key='qt')
 
-            # # Query_params handling based on selected country
-            # ix = 0
-            # if selected_continent:
-            #     try:
-            #         # Get the index of selected_country in unique_countries
-            #         ix = unique_continents.index(selected_continent)
-            #     except ValueError:
-            #         pass
+                # # Query_params handling based on selected country
+                # ix = 0
+                # if selected_continent:
+                #     try:
+                #         # Get the index of selected_country in unique_countries
+                #         ix = unique_continents.index(selected_continent)
+                #     except ValueError:
+                #         pass
 
-            # number_of_pub = df_continent[df_continent['Continent'] == selected_continent]
+                # number_of_pub = df_continent[df_continent['Continent'] == selected_continent]
 
-            # publications_count = len(number_of_pub)
+                # publications_count = len(number_of_pub)
 
-            # number_of_pub_con = df_continent[df_continent['Continent'] == selected_continent]
-            # publications_count_con = len(number_of_pub_con)
+                # number_of_pub_con = df_continent[df_continent['Continent'] == selected_continent]
+                # publications_count_con = len(number_of_pub_con)
 
-            # df_continent = df_continent[df_continent['Continent'] == selected_continent]  
+                # df_continent = df_continent[df_continent['Continent'] == selected_continent]  
 
-            # if not selected_continent or selected_continent=="":
-            #     st.write('Please select a continent') 
+                # if not selected_continent or selected_continent=="":
+                #     st.write('Please select a continent') 
             
-            # else:
-            #     with st.expander('Click to expand', expanded=True):
-            #         st.subheader(f"{selected_continent} ({publications_count_con} sources)")
-            #         types = st.multiselect('Publication type', df_continent['Publication type'].unique(),df_continent['Publication type'].unique(), key='original_5')
-            #         df_continent = df_continent[df_continent['Publication type'].isin(types)]
-            #         df_continent = df_continent.reset_index(drop=True)
-            #         df_download_continent = df_continent[['Publication type','Title','FirstName2','Abstract','Date published','Publisher','Journal','Link to publication','Zotero link']]
-            #         df_download_continent = df_download_continent.reset_index(drop=True)
-            #         def convert_df(df_download_continent):
-            #             return df_download_continent.to_csv(index=False).encode('utf-8-sig')
-            #         csv = convert_df(df_download_continent)
-            #         today = datetime.date.today().isoformat()
-            #         a = f'{selected_continent}_{today}'
-            #         st.download_button('💾 Download items', csv, (a+'.csv'), mime="text/csv", key='download-csv-6')
+                # else:
+                #     with st.expander('Click to expand', expanded=True):
+                #         st.subheader(f"{selected_continent} ({publications_count_con} sources)")
+                #         types = st.multiselect('Publication type', df_continent['Publication type'].unique(),df_continent['Publication type'].unique(), key='original_5')
+                #         df_continent = df_continent[df_continent['Publication type'].isin(types)]
+                #         df_continent = df_continent.reset_index(drop=True)
+                #         df_download_continent = df_continent[['Publication type','Title','FirstName2','Abstract','Date published','Publisher','Journal','Link to publication','Zotero link']]
+                #         df_download_continent = df_download_continent.reset_index(drop=True)
+                #         def convert_df(df_download_continent):
+                #             return df_download_continent.to_csv(index=False).encode('utf-8-sig')
+                #         csv = convert_df(df_download_continent)
+                #         today = datetime.date.today().isoformat()
+                #         a = f'{selected_continent}_{today}'
+                #         st.download_button('💾 Download items', csv, (a+'.csv'), mime="text/csv", key='download-csv-6')
 
-            #         publications_by_type_continent = df_continent['Publication type'].value_counts()
-            #         num_items_collections_continent = len(df_continent)
-            #         breakdown_string_continent = ', '.join([f"{key}: {value}" for key, value in publications_by_type_continent.items()])                    
+                #         publications_by_type_continent = df_continent['Publication type'].value_counts()
+                #         num_items_collections_continent = len(df_continent)
+                #         breakdown_string_continent = ', '.join([f"{key}: {value}" for key, value in publications_by_type_continent.items()])                    
 
-            #         articles_list = []  # Store articles in a list
-            #         st.write(f"**{num_items_collections_continent}** sources found ({breakdown_string_continent})")
-            #         true_count = df_continent[df_continent['Publication type']=='Journal article']['OA status'].sum()
-            #         total_count = len(df_continent[df_continent['Publication type']=='Journal article'])
-            #         if total_count == 0:
-            #             oa_ratio = 0.0
-            #         else:
-            #             oa_ratio = true_count / total_count * 100
+                #         articles_list = []  # Store articles in a list
+                #         st.write(f"**{num_items_collections_continent}** sources found ({breakdown_string_continent})")
+                #         true_count = df_continent[df_continent['Publication type']=='Journal article']['OA status'].sum()
+                #         total_count = len(df_continent[df_continent['Publication type']=='Journal article'])
+                #         if total_count == 0:
+                #             oa_ratio = 0.0
+                #         else:
+                #             oa_ratio = true_count / total_count * 100
 
-            #         citation_count = df_continent['Citation'].sum()
-            #         st.write(f'Number of citations: **{int(citation_count)}**, Open access coverage (journal articles only): **{int(oa_ratio)}%**')
+                #         citation_count = df_continent['Citation'].sum()
+                #         st.write(f'Number of citations: **{int(citation_count)}**, Open access coverage (journal articles only): **{int(oa_ratio)}%**')
                 
-            #         for index, row in df_continent.iterrows():
-            #             formatted_entry = format_entry(row, reviews_map=reviews_map)  # Assuming format_entry() is a function formatting each row
-            #             articles_list.append(formatted_entry)        
+                #         for index, row in df_continent.iterrows():
+                #             formatted_entry = format_entry(row, reviews_map=reviews_map)  # Assuming format_entry() is a function formatting each row
+                #             articles_list.append(formatted_entry)        
                     
-            #         for index, row in df_continent.iterrows():
-            #             publication_type = row['Publication type']
-            #             title = row['Title']
-            #             authors = row['FirstName2']
-            #             date_published = row['Date published']
-            #             link_to_publication = row['Link to publication']
-            #             zotero_link = row['Zotero link']
+                #         for index, row in df_continent.iterrows():
+                #             publication_type = row['Publication type']
+                #             title = row['Title']
+                #             authors = row['FirstName2']
+                #             date_published = row['Date published']
+                #             link_to_publication = row['Link to publication']
+                #             zotero_link = row['Zotero link']
 
-            #             if publication_type == 'Journal article':
-            #                 published_by_or_in = 'Published in'
-            #                 published_source = str(row['Journal']) if pd.notnull(row['Journal']) else ''
-            #             elif publication_type == 'Book':
-            #                 published_by_or_in = 'Published by'
-            #                 published_source = str(row['Publisher']) if pd.notnull(row['Publisher']) else ''
-            #             else:
-            #                 published_by_or_in = ''
-            #                 published_source = ''
+                #             if publication_type == 'Journal article':
+                #                 published_by_or_in = 'Published in'
+                #                 published_source = str(row['Journal']) if pd.notnull(row['Journal']) else ''
+                #             elif publication_type == 'Book':
+                #                 published_by_or_in = 'Published by'
+                #                 published_source = str(row['Publisher']) if pd.notnull(row['Publisher']) else ''
+                #             else:
+                #                 published_by_or_in = ''
+                #                 published_source = ''
 
-            #             formatted_entry = (
-            #                 '**' + str(publication_type) + '**' + ': ' +
-            #                 str(title) + ' ' +
-            #                 '(by ' + '*' + str(authors) + '*' + ') ' +
-            #                 '(Publication date: ' + str(date_published) + ') ' +
-            #                 ('(' + published_by_or_in + ': ' + '*' + str(published_source) + '*' + ') ' if published_by_or_in else '') +
-            #                 '[[Publication link]](' + str(link_to_publication) + ') ' +
-            #                 '[[Zotero link]](' + str(zotero_link) + ')'
-            #             )
-            #         sort_by = st.radio('Sort by:', ('Publication date :arrow_down:', 'Publication type',  'Citation'), key='continent')
-            #         display2 = st.checkbox('Display abstracts', key='type_country_999')
-            #         if sort_by == 'Publication date :arrow_down:' or df_continent['Citation'].sum() == 0:
-            #             count = 1
-            #             for index, row in df_continent.iterrows():
-            #                 formatted_entry = format_entry(row, reviews_map=reviews_map)
-            #                 st.write(f"{count}) {formatted_entry}")
-            #                 count += 1
-            #                 if display2:
-            #                     st.caption(row['Abstract']) 
-            #         elif sort_by == 'Publication type' or df_continent['Citation'].sum() == 0:
-            #             df_continent = df_continent.sort_values(by=['Publication type'], ascending=True)
-            #             current_type = None
-            #             count_by_type = {}
-            #             for index, row in df_continent.iterrows():
-            #                 if row['Publication type'] != current_type:
-            #                     current_type = row['Publication type']
-            #                     st.subheader(current_type)
-            #                     count_by_type[current_type] = 1
-            #                 formatted_entry = format_entry(row, reviews_map=reviews_map)
-            #                 st.write(f"{count_by_type[current_type]}) {formatted_entry}")
-            #                 count_by_type[current_type] += 1
-            #                 if display2:
-            #                     st.caption(row['Abstract'])
-            #         else:
-            #             df_continent = df_continent.sort_values(by=['Citation'], ascending=False)
-            #             count = 1
-            #             for index, row in df_continent.iterrows():
-            #                 formatted_entry = format_entry(row, reviews_map=reviews_map)
-            #                 st.write(f"{count}) {formatted_entry}")
-            #                 count += 1
-            #                 if display2:
-            #                     st.caption(row['Abstract']) 
+                #             formatted_entry = (
+                #                 '**' + str(publication_type) + '**' + ': ' +
+                #                 str(title) + ' ' +
+                #                 '(by ' + '*' + str(authors) + '*' + ') ' +
+                #                 '(Publication date: ' + str(date_published) + ') ' +
+                #                 ('(' + published_by_or_in + ': ' + '*' + str(published_source) + '*' + ') ' if published_by_or_in else '') +
+                #                 '[[Publication link]](' + str(link_to_publication) + ') ' +
+                #                 '[[Zotero link]](' + str(zotero_link) + ')'
+                #             )
+                #         sort_by = st.radio('Sort by:', ('Publication date :arrow_down:', 'Publication type',  'Citation'), key='continent')
+                #         display2 = st.checkbox('Display abstracts', key='type_country_999')
+                #         if sort_by == 'Publication date :arrow_down:' or df_continent['Citation'].sum() == 0:
+                #             count = 1
+                #             for index, row in df_continent.iterrows():
+                #                 formatted_entry = format_entry(row, reviews_map=reviews_map)
+                #                 st.write(f"{count}) {formatted_entry}")
+                #                 count += 1
+                #                 if display2:
+                #                     st.caption(row['Abstract']) 
+                #         elif sort_by == 'Publication type' or df_continent['Citation'].sum() == 0:
+                #             df_continent = df_continent.sort_values(by=['Publication type'], ascending=True)
+                #             current_type = None
+                #             count_by_type = {}
+                #             for index, row in df_continent.iterrows():
+                #                 if row['Publication type'] != current_type:
+                #                     current_type = row['Publication type']
+                #                     st.subheader(current_type)
+                #                     count_by_type[current_type] = 1
+                #                 formatted_entry = format_entry(row, reviews_map=reviews_map)
+                #                 st.write(f"{count_by_type[current_type]}) {formatted_entry}")
+                #                 count_by_type[current_type] += 1
+                #                 if display2:
+                #                     st.caption(row['Abstract'])
+                #         else:
+                #             df_continent = df_continent.sort_values(by=['Citation'], ascending=False)
+                #             count = 1
+                #             for index, row in df_continent.iterrows():
+                #                 formatted_entry = format_entry(row, reviews_map=reviews_map)
+                #                 st.write(f"{count}) {formatted_entry}")
+                #                 count += 1
+                #                 if display2:
+                #                     st.caption(row['Abstract']) 
 
-            st.subheader('Countries overview', anchor=False)
+                st.subheader('Countries overview', anchor=False)
 
-            df_countries_chart = df_countries_chart[df_countries_chart['Country'] != 'Country not known']
-            country_pub_counts = df_countries_chart['Country'].value_counts().sort_values(ascending=False)
-            all_countries_df = pd.DataFrame({'Country': country_pub_counts.index, 'Publications': country_pub_counts.values})
+                df_countries_chart = df_countries_chart[df_countries_chart['Country'] != 'Country not known']
+                country_pub_counts = df_countries_chart['Country'].value_counts().sort_values(ascending=False)
+                all_countries_df = pd.DataFrame({'Country': country_pub_counts.index, 'Publications': country_pub_counts.values})
 
-            # Function to get coordinates
-            def get_coordinates(country_name):
-                try:
-                    country = CountryInfo(country_name)
-                    return country.info().get('latlng', (None, None))
-                except KeyError:
-                    return None, None
+                # Each country shaded by its number of items (shared map, see country_map.py).
+                # Clicking a country opens its publications, like choosing it from the drop-down above.
+                def open_clicked_country():
+                    country = clicked_country('country_map')
+                    if country in unique_countries:
+                        st.session_state.qp = country
+                        st.query_params.from_dict({'country': country})
 
-            # Apply the function to each country to get latitude and longitude
-            all_countries_df[['Latitude', 'Longitude']] = all_countries_df['Country'].apply(lambda x: pd.Series(get_coordinates(x)))
+                not_on_map = render_country_map(all_countries_df, 'Publications', 'items', key='country_map',
+                                                on_click=open_clicked_country)
+                note = ':material/touch_app: Click a country to see its publications.'
+                if not not_on_map.empty:
+                    note += ' Not on the map (no present-day country shape): ' + ', '.join(
+                        f"{r.Country} ({r.Publications})" for r in not_on_map.itertuples()) + '.'
+                st.caption(note)
+                @st.fragment
+                def bar_chart():
+                    col11, col12 = st.columns([3,2])
+                    with col11:
+                        num_countries = st.slider("Select the number of countries to display", min_value=1, max_value=len(all_countries_df), value=10)
+                        top_countries = all_countries_df.head(num_countries).sort_values(by='Publications', ascending=True)
+                        fig = px.bar(top_countries, x='Publications', y='Country', orientation='h')
+                        fig.update_layout(title=f'Top {num_countries} Countries by Number of Publications', xaxis_title='Number of Publications', yaxis_title='Country')
+                        col11.plotly_chart(fig, use_container_width=True)
 
-            # Set a scaling factor and minimum radius to make circles larger
-            scaling_factor = 2500  # Adjust this to control the overall size of the circles
-            minimum_radius = 50000  # Minimum radius for visibility of all points
+                    with col12:
+                        from countries_dict import df_continent
+                        df_continent = df_continent.copy()
+                        df_continent_chart = df_continent.copy() 
+                        df_continent_chart = df_continent_chart[df_continent_chart['Continent'] != 'Unknown']
+                        country_pub_counts = df_continent_chart['Continent'].value_counts().sort_values(ascending=False)
+                        top_10_countries = country_pub_counts.head(10).sort_values(ascending=True)
+                        top_10_df = pd.DataFrame({'Continent': top_10_countries.index, 'Publications': top_10_countries.values})
+                        fig = px.pie(top_10_df, values='Publications', names='Continent', title='Number of Publications by Continent')
+                        fig.update_layout(title='Number of Publications by continent', xaxis_title='Number of Publications', yaxis_title='Continent')
+                        col12.plotly_chart(fig, use_container_width = True)
 
-            # Calculate the circle size based on `Count`
-            all_countries_df['size'] = all_countries_df['Publications'] * scaling_factor + minimum_radius
+                    def compute_cumulative_graph(df, num_countries):
 
-            # Filter out rows where coordinates were not found
-            all_countries_df = all_countries_df.dropna(subset=['Latitude', 'Longitude'])
+                        df['Date published'] = df['Date published'].astype(str).str.strip()
+                        df['Date published'] = pd.to_datetime(df['Date published'], utc=True, errors='coerce').dt.tz_convert('Europe/London')
+                        # df['Date published'] = (
+                        #     df['Date published']
+                        #     .str.strip()
+                        #     .apply(lambda x: pd.to_datetime(x, utc=True, errors='coerce').tz_convert('Europe/London'))
+                        # )
+                        df['Date year'] = df['Date published'].dt.strftime('%Y')
+                        collection_counts = df.groupby(['Date year', 'Country']).size().unstack().fillna(0)
+                        collection_counts = collection_counts.reset_index()
+                        collection_counts.iloc[:, 1:] = collection_counts.iloc[:, 1:].cumsum()
 
-            # ScatterplotLayer to show countries and their mentions count
-            scatterplot_layer = pdk.Layer(
-                "ScatterplotLayer",
-                data=all_countries_df,
-                get_position=["Longitude", "Latitude"],
-                get_radius="size",
-                get_fill_color="[255, 140, 0, 160]",  # Adjusted color with opacity
-                pickable=True,
-                auto_highlight=True,
-                id="country-mentions-layer",
-            )
+                        # Select only the top countries based on the slider value
+                        selected_countries = top_countries['Country'].tolist()
+                        selected_countries = [country for country in selected_countries if country in collection_counts.columns] 
 
-            # Define the view state of the map
-            view_state = pdk.ViewState(
-                latitude=20, longitude=0, zoom=1, pitch=30
-            )
+                        # Check if there are still countries to display
+                        if not selected_countries:
+                            st.warning("No data available for the selected countries.")
+                        else:
+                            selected_columns = ['Date year'] + selected_countries
+                            cumulative_selected_countries = collection_counts[selected_columns]
 
-            # Create the Deck with the layer, view state, and map style
-            chart = pdk.Deck(
-                layers=[scatterplot_layer],
-                initial_view_state=view_state,
-                tooltip={"text": "{Country}\nMentions: {Publications}"},
-                # Free Carto basemap (Mapbox styles need a Mapbox API key, so they showed a blank map)
-                map_provider="carto",
-                map_style=pdk.map_styles.CARTO_LIGHT,
-            )
-            st.pydeck_chart(chart, use_container_width=True)
-            @st.fragment
-            def bar_chart():
-                col11, col12 = st.columns([3,2])
-                with col11:
-                    num_countries = st.slider("Select the number of countries to display", min_value=1, max_value=len(all_countries_df), value=10)
-                    top_countries = all_countries_df.head(num_countries).sort_values(by='Publications', ascending=True)
-                    fig = px.bar(top_countries, x='Publications', y='Country', orientation='h')
-                    fig.update_layout(title=f'Top {num_countries} Countries by Number of Publications', xaxis_title='Number of Publications', yaxis_title='Country')
-                    col11.plotly_chart(fig, use_container_width=True)
+                            # Display the cumulative sum of publications per country
+                            fig_cumulative_countries = px.line(cumulative_selected_countries, x='Date year', y=cumulative_selected_countries.columns[1:],
+                                                                markers=True, line_shape='linear', labels={'value': 'Cumulative Count'},
+                                                                title=f'Cumulative Publications per Country Over Years (Top {num_countries} Countries)')
 
-                with col12:
-                    from countries_dict import df_continent
-                    df_continent = df_continent.copy()
-                    df_continent_chart = df_continent.copy() 
-                    df_continent_chart = df_continent_chart[df_continent_chart['Continent'] != 'Unknown']
-                    country_pub_counts = df_continent_chart['Continent'].value_counts().sort_values(ascending=False)
-                    top_10_countries = country_pub_counts.head(10).sort_values(ascending=True)
-                    top_10_df = pd.DataFrame({'Continent': top_10_countries.index, 'Publications': top_10_countries.values})
-                    fig = px.pie(top_10_df, values='Publications', names='Continent', title='Number of Publications by Continent')
-                    fig.update_layout(title='Number of Publications by continent', xaxis_title='Number of Publications', yaxis_title='Continent')
-                    col12.plotly_chart(fig, use_container_width = True)
+                            # Reverse the legend order
+                            fig_cumulative_countries.update_layout(legend_traceorder='reversed')
 
-                def compute_cumulative_graph(df, num_countries):
+                        return fig_cumulative_countries
 
-                    df['Date published'] = df['Date published'].astype(str).str.strip()
-                    df['Date published'] = pd.to_datetime(df['Date published'], utc=True, errors='coerce').dt.tz_convert('Europe/London')
-                    # df['Date published'] = (
-                    #     df['Date published']
-                    #     .str.strip()
-                    #     .apply(lambda x: pd.to_datetime(x, utc=True, errors='coerce').tz_convert('Europe/London'))
-                    # )
-                    df['Date year'] = df['Date published'].dt.strftime('%Y')
-                    collection_counts = df.groupby(['Date year', 'Country']).size().unstack().fillna(0)
-                    collection_counts = collection_counts.reset_index()
-                    collection_counts.iloc[:, 1:] = collection_counts.iloc[:, 1:].cumsum()
-
-                    # Select only the top countries based on the slider value
-                    selected_countries = top_countries['Country'].tolist()
-                    selected_countries = [country for country in selected_countries if country in collection_counts.columns] 
-
-                    # Check if there are still countries to display
-                    if not selected_countries:
-                        st.warning("No data available for the selected countries.")
-                    else:
-                        selected_columns = ['Date year'] + selected_countries
-                        cumulative_selected_countries = collection_counts[selected_columns]
-
-                        # Display the cumulative sum of publications per country
-                        fig_cumulative_countries = px.line(cumulative_selected_countries, x='Date year', y=cumulative_selected_countries.columns[1:],
-                                                            markers=True, line_shape='linear', labels={'value': 'Cumulative Count'},
-                                                            title=f'Cumulative Publications per Country Over Years (Top {num_countries} Countries)')
-
-                        # Reverse the legend order
-                        fig_cumulative_countries.update_layout(legend_traceorder='reversed')
-
-                    return fig_cumulative_countries
-
-                # Display the cumulative line graph based on the selected number of countries
-                fig_cumulative_countries = compute_cumulative_graph(df_countries_chart, num_countries)
-                st.plotly_chart(fig_cumulative_countries, use_container_width=True)
-            bar_chart()
+                    # Display the cumulative line graph based on the selected number of countries
+                    fig_cumulative_countries = compute_cumulative_graph(df_countries_chart, num_countries)
+                    st.plotly_chart(fig_cumulative_countries, use_container_width=True)
+                bar_chart()
 #UNTIL HERE
         with col2:
             @st.fragment
@@ -983,320 +780,13 @@ with st.spinner('Retrieving data & updating dashboard...'):
                     st.write(info)
 
     with tab2:
-        if not selected_country=='':
-            on = st.toggle("Display dashboard")
-            if on:
-                st.header('Dashboard')
-                if not selected_country=='All Countries':
-                    df_collections = df_countries.copy()
-
-                if df_collections['Title'].any() in ("", [], None, 0, False):
-                    all = st.checkbox('Show all types')
-                    if all:
-                        df=df_collections.copy()
-                df_collections = df_collections[df_collections['Publication type'].isin(types)]  #filtered_df = df[df["app"].isin(selected_options)]
-                df_collections = df_collections.reset_index()
-                
-                if df_collections['Title'].any() in ("", [], None, 0, False):
-                    st.write('No data to visualise')
-                    st.stop()
-
-                col1, col2 = st.columns(2)
-                with col1:
-                    df_plot= df_collections['Publication type'].value_counts()
-                    df_plot=df_plot.reset_index()
-                    df_plot=df_plot.rename(columns={'index':'Publication type','Publication type':'Count'})
-
-                    # TEMPORARY SOLUTION FOR COLUMN NAME CHANGE ERROR
-                    df_plot.columns = ['Publication type', 'Count']
-                    # TEMP SOLUTION ENDS
-
-                    plot= df_plot
-                    # st.bar_chart(plot.sort_values(ascending=False), height=600, width=600, use_container_width=True)
-
-                    fig = px.pie(plot, values='Count', names='Publication type')
-                    fig.update_layout(title=f'Publications: {collection_name} ({selected_country})')
-                    col1.plotly_chart(fig, use_container_width = True)
-
-                with col2:
-                    fig = px.bar(df_plot, x='Publication type', y='Count', color='Publication type')
-                    fig.update_layout(
-                        autosize=False,
-                        width=400,
-                        height=400,)
-                    fig.update_layout(title=f'Publications: {collection_name} ({selected_country})')
-                    col2.plotly_chart(fig, use_container_width = True)
-
-                df_collections['Date published'] = pd.to_datetime(df_collections['Date published'],utc=True, errors='coerce').dt.tz_convert('Europe/London')
-                df_collections['Date year'] = df_collections['Date published'].dt.strftime('%Y')
-                df_collections['Date year'] = df_collections['Date year'].fillna('No date')
-                df_year=df_collections['Date year'].value_counts()
-                df_year=df_year.reset_index()
-
-                col1, col2 = st.columns(2)
-                with col1:
-                    df_year=df_year.rename(columns={'index':'Publication year','Date year':'Count'})
-                    # TEMPORARY SOLUTION FOR COLUMN NAME CHANGE ERROR
-                    df_year.columns = ['Publication year', 'Count']
-                    # TEMP SOLUTION ENDS
-                    df_year.drop(df_year[df_year['Publication year']== 'No date'].index, inplace = True)
-                    df_year=df_year.sort_values(by='Publication year', ascending=True)
-                    fig = px.bar(df_year, x='Publication year', y='Count')
-                    fig.update_xaxes(tickangle=-70)
-                    fig.update_layout(
-                        autosize=False,
-                        width=400,
-                        height=500,)
-                    fig.update_layout(title=f'Publications: {collection_name} ({selected_country})')
-                    col1.plotly_chart(fig, use_container_width = True)
-
-                with col2:
-                    df_collections['Author_name'] = df_collections['FirstName2'].apply(lambda x: x.split(', ') if isinstance(x, str) and x else x)
-                    df_collections = df_collections.explode('Author_name')
-                    df_collections.reset_index(drop=True, inplace=True)
-                    df_collections = df_collections.loc[df_collections['Collection_Name']==collection_name]
-                    df_collections['Author_name'] = df_collections['Author_name'].map(name_replacements).fillna(df_collections['Author_name'])
-                    max_authors = len(df_collections['Author_name'].unique())
-                    num_authors = st.slider('Select number of authors to display:', 1, min(50, max_authors), 20)
-                    
-                    # Adding a multiselect widget for publication types
-                    # selected_types = st.multiselect('Select publication types:', df_collections['Publication type'].unique(), default=df_collections['Publication type'].unique())
-                    
-                    # Filtering data based on selected publication types
-                    filtered_authors = df_collections[df_collections['Publication type'].isin(types)]
-                    
-                    if len(types) == 0:
-                        st.write('No results to display')
-                    else:
-                        publications_by_author = filtered_authors['Author_name'].value_counts().head(num_authors)
-                        fig = px.bar(publications_by_author, x=publications_by_author.index, y=publications_by_author.values)
-                        fig.update_layout(
-                            title=f'Top {num_authors} Authors by Publication Count ({collection_name} - {selected_country})',
-                            xaxis_title='Author',
-                            yaxis_title='Number of Publications',
-                            xaxis_tickangle=-45,
-                        )
-                        col2.plotly_chart(fig)
-                    df_collections = df_collections.drop_duplicates(subset='Zotero link')
-                    df_collections = df_collections.reset_index(drop=True)
-
-                col1, col2 = st.columns(2)
-                with col1:
-                    number = st.select_slider('Select a number of publishers', options=[5,10,15,20,25,30], value=10)
-                    df_publisher = pd.DataFrame(df_collections['Publisher'].value_counts())
-                    df_publisher = df_publisher.sort_values(['Publisher'], ascending=[False])
-                    df_publisher = df_publisher.reset_index()
-                    df_publisher = df_publisher.rename(columns={'index':'Publisher','Publisher':'Count'})
-                    # TEMPORARY SOLUTION FOR COLUMN NAME CHANGE ERROR
-                    df_publisher.columns = ['Publisher', 'Count']
-                    # TEMP SOLUTION ENDS
-                    df_publisher = df_publisher.sort_values(['Count'], ascending=[False])
-                    df_publisher = df_publisher.head(number)
-                    
-                    log1 = st.checkbox('Show in log scale', key='log1')
-                    leg1 = st.checkbox('Disable legend', key='leg1', disabled=False)
-                    
-                    if df_publisher['Publisher'].any() in ("", [], None, 0, False):
-                        st.write('No publisher to display')
-                    else:
-                        if log1:
-                            if leg1:
-                                fig = px.bar(df_publisher, x='Publisher', y='Count', color='Publisher', log_y=True)
-                                fig.update_layout(
-                                    autosize=False,
-                                    width=1200,
-                                    height=700,
-                                    showlegend=False)
-                                fig.update_xaxes(tickangle=-70)
-                                fig.update_layout(title=f'Top  {str(number)} + publishers (in log scale) ({collection_name} - {selected_country})')
-                                col1.plotly_chart(fig, use_container_width = True)
-                            else:
-                                fig = px.bar(df_publisher, x='Publisher', y='Count', color='Publisher', log_y=True)
-                                fig.update_layout(
-                                    autosize=False,
-                                    width=1200,
-                                    height=700,
-                                    showlegend=True)
-                                fig.update_xaxes(tickangle=-70)
-                                fig.update_layout(title=f'Top  {str(number)} + publishers (in log scale) ({collection_name} - {selected_country})')
-                                col1.plotly_chart(fig, use_container_width = True)
-                        else:
-                            if leg1:
-                                fig = px.bar(df_publisher, x='Publisher', y='Count', color='Publisher', log_y=False)
-                                fig.update_layout(
-                                    autosize=False,
-                                    width=1200,
-                                    height=700,
-                                    showlegend=False)
-                                fig.update_xaxes(tickangle=-70)
-                                fig.update_layout(title=f'Top  {str(number)} + publishers ({collection_name} - {selected_country})')
-                                col1.plotly_chart(fig, use_container_width = True)
-                            else:
-                                fig = px.bar(df_publisher, x='Publisher', y='Count', color='Publisher', log_y=False)
-                                fig.update_layout(
-                                    autosize=False,
-                                    width=1200,
-                                    height=700,
-                                    showlegend=True)
-                                fig.update_xaxes(tickangle=-70)
-                                fig.update_layout(title=f'Top  {str(number)} + publishers ({collection_name} - {selected_country})')
-                                col1.plotly_chart(fig, use_container_width = True)
-                        with st.expander('See publishers'):
-                            row_nu_collections = len(df_publisher.index)        
-                            for i in range(row_nu_collections):
-                                st.caption(df_publisher['Publisher'].iloc[i]
-                                )
-
-                with col2:
-                    number2 = st.select_slider('Select a number of journals', options=[5,10,15,20,25,30], value=10)
-                    df_journal = df_collections.loc[df_collections['Publication type']=='Journal article']
-                    df_journal = pd.DataFrame(df_journal['Journal'].value_counts())
-                    df_journal = df_journal.sort_values(['Journal'], ascending=[False])
-                    df_journal = df_journal.reset_index()
-                    df_journal = df_journal.rename(columns={'index':'Journal','Journal':'Count'})
-                    # TEMPORARY SOLUTION FOR COLUMN NAME CHANGE ERROR
-                    df_journal.columns = ['Journal', 'Count']
-                    # TEMP SOLUTION ENDS
-                    df_journal = df_journal.sort_values(['Count'], ascending=[False])
-                    df_journal = df_journal.head(number2)
-
-                    log2 = st.checkbox('Show in log scale', key='log2')
-                    leg2 = st.checkbox('Disable legend', key='leg2')
-
-                    if df_journal['Journal'].any() in ("", [], None, 0, False):
-                        st.write('No journal to display')
-                    else:
-                        if log2:
-                            if leg2:
-                                fig = px.bar(df_journal, x='Journal', y='Count', color='Journal', log_y=True)
-                                fig.update_layout(
-                                    autosize=False,
-                                    width=1200,
-                                    height=700,
-                                    showlegend=False)
-                                fig.update_xaxes(tickangle=-70)
-                                fig.update_layout(title=f'Top {str(number2)} journals that publish intelligence articles (in log scale) ({collection_name} - {selected_country})')
-                                col2.plotly_chart(fig, use_container_width = True)
-                            else:
-                                fig = px.bar(df_journal, x='Journal', y='Count', color='Journal', log_y=True)
-                                fig.update_layout(
-                                    autosize=False,
-                                    width=1200,
-                                    height=700,
-                                    showlegend=True)
-                                fig.update_xaxes(tickangle=-70)
-                                fig.update_layout(title=f'Top {str(number2)} journals that publish intelligence articles (in log scale) ({collection_name} - {selected_country})')
-                                col2.plotly_chart(fig, use_container_width = True)
-                        else:
-                            if leg2:
-                                fig = px.bar(df_journal, x='Journal', y='Count', color='Journal', log_y=False)
-                                fig.update_layout(
-                                    autosize=False,
-                                    width=1200,
-                                    height=700,
-                                    showlegend=False)
-                                fig.update_xaxes(tickangle=-70)
-                                fig.update_layout(title=f'Top {str(number2)} journals that publish intelligence articles ({collection_name} - {selected_country})')
-                                col2.plotly_chart(fig, use_container_width = True)
-                            else:
-                                fig = px.bar(df_journal, x='Journal', y='Count', color='Journal', log_y=False)
-                                fig.update_layout(
-                                    autosize=False,
-                                    width=1200,
-                                    height=700,
-                                    showlegend=True)
-                                fig.update_xaxes(tickangle=-70)
-                                fig.update_layout(title=f'Top  {str(number2)} journals that publish intelligence articles ({collection_name} - {selected_country})')
-                                col2.plotly_chart(fig, use_container_width = True)
-                        with st.expander('See journals'):
-                            row_nu_collections = len(df_journal.index)        
-                            for i in range(row_nu_collections):
-                                st.caption(df_journal['Journal'].iloc[i]
-                                )
-                st.write('---')
-                df=df_collections.copy()
-
-                def clean_text(text):
-                    if pd.isnull(text):  # Check if the value is NaN
-                        return ''  # Return an empty string or handle it based on your requirement
-                    text = str(text)  # Convert to string to ensure string methods can be applied
-                    text = text.lower()  # Lowercasing
-                    text = re.sub(r'[^\w\s]', ' ', text)  # Removes punctuation
-                    text = re.sub('[0-9_]', ' ', text)  # Removes numbers
-                    text = re.sub('[^a-z_]', ' ', text)  # Removes all characters except lowercase letters
-                    return text
-
-                df['clean_title'] = df['Title'].apply(clean_text)
-                df['clean_abstract'] = df['Abstract'].apply(clean_text)
-                df['clean_title'] = df['clean_title'].apply(lambda x: ' '.join ([w for w in x.split() if len (w)>2])) # this function removes words less than 2 words
-                df['clean_abstract'] = df['clean_abstract'].apply(lambda x: ' '.join ([w for w in x.split() if len (w)>2])) # this function removes words less than 2 words
-
-                def tokenization(text):
-                    text = re.split('\W+', text)
-                    return text
-                df['token_title']=df['clean_title'].apply(tokenization)
-                df['token_abstract']=df['clean_abstract'].apply(tokenization)
-
-                stopword = nltk.corpus.stopwords.words('english')
-
-                SW = ['york', 'intelligence', 'security', 'pp', 'war','world', 'article', 'twitter', 'part',
-                    'new', 'isbn', 'book', 'also', 'yet', 'matter', 'erratum', 'commentary', 'studies',
-                    'volume', 'paper', 'study', 'question', 'editorial', 'welcome', 'introduction', 'editorial', 'reader',
-                    'university', 'followed', 'particular', 'based', 'press', 'examine', 'show', 'may', 'result', 'explore',
-                    'examines', 'become', 'used', 'journal', 'london', 'review']
-                stopword.extend(SW)
-
-                def remove_stopwords(text):
-                    text = [i for i in text if i] # this part deals with getting rid of spaces as it treads as a string
-                    text = [word for word in text if word not in stopword] #keep the word if it is not in stopword
-                    return text
-                df['stopword']=df['token_title'].apply(remove_stopwords)
-                df['stopword_abstract']=df['token_abstract'].apply(remove_stopwords)
-
-                wn = nltk.WordNetLemmatizer()
-                def lemmatizer(text):
-                    text = [wn.lemmatize(word) for word in text]
-                    return text
-
-                df['lemma_title'] = df['stopword'].apply(lemmatizer) # error occurs in this line
-                df['lemma_abstract'] = df['stopword_abstract'].apply(lemmatizer) # error occurs in this line
-
-                listdf = df['lemma_title']
-                listdf_abstract = df['lemma_abstract']
-
-                st.markdown('## Wordcloud')
-                wordcloud_opt = st.radio('Wordcloud of:', ('Titles', 'Abstracts'), horizontal=True)
-                if wordcloud_opt=='Titles':
-                    df_list = [item for sublist in listdf for item in sublist]
-                    string = pd.Series(df_list).str.cat(sep=' ')
-                    wordcloud_texts = string
-                    wordcloud_texts_str = str(wordcloud_texts)
-                    wordcloud = WordCloud(stopwords=stopword, width=1500, height=750, background_color='white', collocations=False, colormap='magma').generate(wordcloud_texts_str)
-                    plt.figure(figsize=(20,8))
-                    plt.axis('off')
-                    plt.title(f'Top words in title (collection: {collection_name} - {selected_country}')
-                    plt.imshow(wordcloud)
-                    plt.axis("off")
-                    plt.show()
-                    # st.set_option('deprecation.showPyplotGlobalUse', False)
-                    st.pyplot() 
-                else:
-                    st.warning('Please bear in mind that not all items listed in this bibliography have an abstract. Therefore, this wordcloud should not be considered as authoritative.')
-                    df_list_abstract = [item for sublist in listdf_abstract for item in sublist]
-                    string = pd.Series(df_list_abstract).str.cat(sep=' ')
-                    wordcloud_texts = string
-                    wordcloud_texts_str = str(wordcloud_texts)
-                    wordcloud = WordCloud(stopwords=stopword, width=1500, height=750, background_color='white', collocations=False, colormap='magma').generate(wordcloud_texts_str)
-                    plt.figure(figsize=(20,8))
-                    plt.axis('off')
-                    plt.title(f'Top words in abstract (collection: {collection_name} - {selected_country}')
-                    plt.imshow(wordcloud)
-                    plt.axis("off")
-                    plt.show()
-                    # st.set_option('deprecation.showPyplotGlobalUse', False)
-                    st.pyplot() 
+        # Built only while the Dashboard tab is open
+        if tab2.open:
+            if not selected_country:
+                st.info('Choose a country above to see its dashboard.', icon=':material/public:')
             else:
-                st.info('Toggle to see the dashboard!')
-        else:
-            st.warning('Select a country to display dashboard!')
+                render_collection_dashboard(
+                    df_collections if selected_country == 'All Countries' else df_countries,
+                    'All countries' if selected_country == 'All Countries' else selected_country, key='dash')
+
     display_custom_license()

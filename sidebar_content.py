@@ -1,7 +1,6 @@
 import streamlit as st
 import streamlit.components.v1 as components
 from copyright import display_custom_license, cc_by_licence_image
-from streamlit_theme import st_theme
 
 
 def sidebar_content():
@@ -17,7 +16,7 @@ def sidebar_content():
     """, unsafe_allow_html=True)
 
     with st.sidebar:
-        theme = st_theme(key='sidebar')
+        theme = {"base": st.context.theme.type}  # built-in light/dark detection
         if theme and theme.get('base') == 'dark':
             image_path_logo = 'images/01_logo/IntelArchive_Digital_Logo_Colour-Negative.svg'
             image_path_icon = 'images/02_icon/IntelArchive_Digital_Icon_Colour-Negative.svg'

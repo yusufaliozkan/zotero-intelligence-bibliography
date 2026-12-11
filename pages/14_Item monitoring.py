@@ -25,12 +25,11 @@ import gspread
 from copyright import display_custom_license
 from urllib.parse import quote
 from sidebar_content import sidebar_content, set_page_config
-from streamlit_theme import st_theme
 
 
 set_page_config()
 
-theme = st_theme()
+theme = {"base": st.context.theme.type}  # built-in light/dark detection
 # Set the image path based on the theme
 if theme and theme.get('base') == 'dark':
     image_path = 'images/01_logo/IntelArchive_Digital_Logo_Colour-Negative.svg'

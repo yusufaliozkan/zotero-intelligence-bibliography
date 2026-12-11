@@ -44,15 +44,25 @@ def slug_to_author(slug: str, author_list: list) -> str:
 # ---------------------------------------------------------------------------
 
 
+_PARSED_DATES: dict = {}   # (raw date text, format) -> formatted date, remembered between reruns
+
+
+def _parse_one_date(text: str, fmt: str):
+    ts = pd.to_datetime(text, utc=True, errors="coerce")
+    return np.nan if pd.isna(ts) else ts.tz_convert("Europe/London").strftime(fmt)
+
+
 def parse_date_column(series: pd.Series, fmt: str = "%Y-%m-%d") -> pd.Series:
-    """Convert a raw date string Series to London-localised dates, formatted as `fmt`."""
-    return (
-        series
-        .astype(str)
-        .str.strip()
-        .apply(lambda x: pd.to_datetime(x, utc=True, errors="coerce").tz_convert("Europe/London"))
-        .dt.strftime(fmt)
-    )
+    """Convert a raw date string Series to London-localised dates, formatted as `fmt`.
+
+    Each distinct date text is converted once and remembered, so repeated calls
+    (every rerun, every page) don't re-parse thousands of dates one by one.
+    """
+    texts = series.astype(str).str.strip()
+    for text in pd.unique(texts):
+        if (text, fmt) not in _PARSED_DATES:
+            _PARSED_DATES[(text, fmt)] = _parse_one_date(text, fmt)
+    return texts.map(lambda t: _PARSED_DATES[(t, fmt)])
 
 
 def sort_by_date(df: pd.DataFrame, date_col: str = "Date published") -> pd.DataFrame:
@@ -464,3 +474,11 @@ def render_paginated_list(
                             f"Abstract: {_highlight(abstracts_to_show[i]) if search_in == 'Title and abstract' else abstracts_to_show[i]}",
                             unsafe_allow_html=True,
                         )
+
+
+@st.cache_resource(show_spinner=False)
+def ensure_nltk_data():
+    """Download only the NLTK data the app uses (stop words and WordNet), once per server.
+    Replaces nltk.download('all'), which re-checked ~0.8 GB of data on every page run."""
+    for package in ("stopwords", "wordnet", "omw-1.4"):
+        nltk.download(package, quiet=True)
