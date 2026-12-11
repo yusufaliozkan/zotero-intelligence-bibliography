@@ -1,6 +1,6 @@
 from pyzotero import zotero
 import pandas as pd
-from shared_utils import read_data_csv
+from shared_utils import read_data_csv, parse_date_column
 import streamlit as st
 # from IPython.display import HTML
 import streamlit.components.v1 as components
@@ -12,9 +12,9 @@ import plotly.express as px
 import re
 import matplotlib.pyplot as plt
 import nltk
-nltk.download('all')
+from shared_utils import ensure_nltk_data
+ensure_nltk_data()  # only the small NLTK data the page needs, downloaded once per server
 from nltk.corpus import stopwords
-nltk.download('stopwords')
 from wordcloud import WordCloud
 from copyright import display_custom_license
 #import datetime as dt     
@@ -60,12 +60,7 @@ with st.spinner('Retrieving data & updating dashboard...'):
         pd.set_option('display.max_colwidth', None)
 
         # df_collections['Date published'] = pd.to_datetime(df_collections['Date published'],utc=True, errors='coerce').dt.tz_convert('Europe/London')
-        df_collections['Date published'] = (
-            df_collections['Date published']
-            .str.strip()
-            .apply(lambda x: pd.to_datetime(x, utc=True, errors='coerce').tz_convert('Europe/London'))
-        )
-        df_collections['Date published'] = df_collections['Date published'].dt.strftime('%Y-%m-%d')
+        df_collections['Date published'] = parse_date_column(df_collections['Date published'])  # fast, remembered
         df_collections['Date published'] = df_collections['Date published'].fillna('')
         df_collections['No date flag'] = df_collections['Date published'].isnull().astype(np.uint8)
         df_collections = df_collections.sort_values(by=['No date flag', 'Date published'], ascending=[True, True])
@@ -147,13 +142,8 @@ with st.spinner('Retrieving data & updating dashboard...'):
 
             container_metric = container_metric.metric(label='Number of items', value=num_items_collections, help=f'sources found for **{unique_items_count-1}** countries.')
 
-    df_countries['Date published'] = ( 
-        df_countries['Date published']
-        .str.strip()
-        .apply(lambda x: pd.to_datetime(x, utc=True, errors='coerce').tz_convert('Europe/London'))
-    )
+    df_countries['Date published'] = parse_date_column(df_countries['Date published'])  # fast, remembered
     # df_countries['Date published'] = pd.to_datetime(df_countries['Date published'],utc=True, errors='coerce').dt.tz_convert('Europe/London')
-    df_countries['Date published'] = df_countries['Date published'].dt.strftime('%Y-%m-%d')
     df_countries['Date published'] = df_countries['Date published'].fillna('')
     df_countries['No date flag'] = df_countries['Date published'].isnull().astype(np.uint8)
     df_countries = df_countries.sort_values(by=['No date flag', 'Date published'], ascending=[True, True])
@@ -796,16 +786,18 @@ with st.spinner('Retrieving data & updating dashboard...'):
             country_pub_counts = df_countries_chart['Country'].value_counts().sort_values(ascending=False)
             all_countries_df = pd.DataFrame({'Country': country_pub_counts.index, 'Publications': country_pub_counts.values})
 
-            # Function to get coordinates
+            # Country coordinates never change: look them up once and remember them
+            # (CountryInfo reads its whole database for each lookup, which took ~4 s per page run)
+            @st.cache_data(show_spinner=False)
             def get_coordinates(country_name):
                 try:
-                    country = CountryInfo(country_name)
-                    return country.info().get('latlng', (None, None))
+                    latlng = CountryInfo(country_name).info().get('latlng') or (None, None)
+                    return tuple(latlng[:2])
                 except KeyError:
                     return None, None
 
-            # Apply the function to each country to get latitude and longitude
-            all_countries_df[['Latitude', 'Longitude']] = all_countries_df['Country'].apply(lambda x: pd.Series(get_coordinates(x)))
+            all_countries_df[['Latitude', 'Longitude']] = pd.DataFrame(
+                [get_coordinates(c) for c in all_countries_df['Country']], index=all_countries_df.index)
 
             # Set a scaling factor and minimum radius to make circles larger
             scaling_factor = 2500  # Adjust this to control the overall size of the circles

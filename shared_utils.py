@@ -474,3 +474,11 @@ def render_paginated_list(
                             f"Abstract: {_highlight(abstracts_to_show[i]) if search_in == 'Title and abstract' else abstracts_to_show[i]}",
                             unsafe_allow_html=True,
                         )
+
+
+@st.cache_resource(show_spinner=False)
+def ensure_nltk_data():
+    """Download only the NLTK data the app uses (stop words and WordNet), once per server.
+    Replaces nltk.download('all'), which re-checked ~0.8 GB of data on every page run."""
+    for package in ("stopwords", "wordnet", "omw-1.4"):
+        nltk.download(package, quiet=True)

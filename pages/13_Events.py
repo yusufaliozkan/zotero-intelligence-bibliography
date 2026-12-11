@@ -12,9 +12,9 @@ import numpy as np
 import re
 import matplotlib.pyplot as plt
 import nltk
-nltk.download('all')
+from shared_utils import ensure_nltk_data
+ensure_nltk_data()  # only the small NLTK data the page needs, downloaded once per server
 from nltk.corpus import stopwords
-nltk.download('stopwords')
 from wordcloud import WordCloud
 import datetime as dt
 from urllib.parse import urlparse
