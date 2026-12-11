@@ -28,6 +28,7 @@ from events import evens_conferences
 from st_keyup import st_keyup
 from countryinfo import CountryInfo
 import pydeck as pdk
+import pycountry
 
 set_page_config()
 st.title("Global intelligence", anchor=False) 
@@ -786,56 +787,60 @@ with st.spinner('Retrieving data & updating dashboard...'):
             country_pub_counts = df_countries_chart['Country'].value_counts().sort_values(ascending=False)
             all_countries_df = pd.DataFrame({'Country': country_pub_counts.index, 'Publications': country_pub_counts.values})
 
-            # Country coordinates never change: look them up once and remember them
-            # (CountryInfo reads its whole database for each lookup, which took ~4 s per page run)
+            # Each country shaded by its number of items (a choropleth map). The colour scale is
+            # logarithmic, so countries with a handful of items and those with hundreds both stand out.
+            # Clicking a country opens its publications, like choosing it from the drop-down above.
             @st.cache_data(show_spinner=False)
-            def get_coordinates(country_name):
+            def country_iso3(name):
+                manual = {"Russia": "RUS", "Turkey": "TUR"}   # names the standard list spells differently
+                if name in manual:
+                    return manual[name]
                 try:
-                    latlng = CountryInfo(country_name).info().get('latlng') or (None, None)
-                    return tuple(latlng[:2])
-                except KeyError:
-                    return None, None
+                    return pycountry.countries.lookup(name).alpha_3   # exact matches only: no guessing
+                except LookupError:
+                    return None    # e.g. Yugoslavia, Kosovo: listed under the map instead
 
-            all_countries_df[['Latitude', 'Longitude']] = pd.DataFrame(
-                [get_coordinates(c) for c in all_countries_df['Country']], index=all_countries_df.index)
+            all_countries_df['ISO3'] = [country_iso3(c) for c in all_countries_df['Country']]
+            on_map = all_countries_df.dropna(subset=['ISO3']).copy()
+            not_on_map = all_countries_df[all_countries_df['ISO3'].isna()]
+            on_map['log_count'] = np.log10(on_map['Publications'])
 
-            # Set a scaling factor and minimum radius to make circles larger
-            scaling_factor = 2500  # Adjust this to control the overall size of the circles
-            minimum_radius = 50000  # Minimum radius for visibility of all points
+            def open_clicked_country():
+                points = st.session_state.get('country_map', {}).get('selection', {}).get('points', [])
+                if points and points[0].get('customdata'):
+                    country = points[0]['customdata'][0]
+                    if country in unique_countries:
+                        st.session_state.qp = country
+                        st.query_params.from_dict({'country': country})
 
-            # Calculate the circle size based on `Count`
-            all_countries_df['size'] = all_countries_df['Publications'] * scaling_factor + minimum_radius
-
-            # Filter out rows where coordinates were not found
-            all_countries_df = all_countries_df.dropna(subset=['Latitude', 'Longitude'])
-
-            # ScatterplotLayer to show countries and their mentions count
-            scatterplot_layer = pdk.Layer(
-                "ScatterplotLayer",
-                data=all_countries_df,
-                get_position=["Longitude", "Latitude"],
-                get_radius="size",
-                get_fill_color="[255, 140, 0, 160]",  # Adjusted color with opacity
-                pickable=True,
-                auto_highlight=True,
-                id="country-mentions-layer",
+            fig = px.choropleth(
+                on_map, locations='ISO3', color='log_count', hover_name='Country',
+                custom_data=['Country', 'Publications'],
+                color_continuous_scale=['#fdd0a2', '#fd8d3c', '#d94801', '#7f2704'], projection='natural earth',
             )
-
-            # Define the view state of the map
-            view_state = pdk.ViewState(
-                latitude=20, longitude=0, zoom=1, pitch=30
+            fig.update_traces(
+                hovertemplate='<b>%{customdata[0]}</b><br>%{customdata[1]} items<extra></extra>',
+                marker_line_color='white', marker_line_width=0.5,
             )
-
-            # Create the Deck with the layer, view state, and map style
-            chart = pdk.Deck(
-                layers=[scatterplot_layer],
-                initial_view_state=view_state,
-                tooltip={"text": "{Country}\nMentions: {Publications}"},
-                # Free Carto basemap (Mapbox styles need a Mapbox API key, so they showed a blank map)
-                map_provider="carto",
-                map_style=pdk.map_styles.CARTO_LIGHT,
+            ticks = [t for t in (1, 2, 5, 10, 20, 50, 100, 200, 500) if t <= max(on_map['Publications'].max(), 1)]
+            fig.update_geos(
+                showframe=False, showcoastlines=False, showcountries=True, countrycolor='white',
+                showland=True, landcolor='#e5e5e5', showocean=False, showlakes=False,
+                bgcolor='rgba(0,0,0,0)', fitbounds='locations',
             )
-            st.pydeck_chart(chart, use_container_width=True)
+            fig.update_layout(
+                height=430, margin=dict(l=0, r=0, t=0, b=0), dragmode=False,
+                paper_bgcolor='rgba(0,0,0,0)',
+                coloraxis_colorbar=dict(title='Items', tickvals=np.log10(ticks), ticktext=[str(t) for t in ticks],
+                                        thickness=12, len=0.6),
+            )
+            st.plotly_chart(fig, use_container_width=True, key='country_map', on_select=open_clicked_country,
+                            selection_mode='points', config={'displayModeBar': False})
+            note = ':material/touch_app: Click a country to see its publications.'
+            if not not_on_map.empty:
+                note += ' Not on the map (no present-day country shape): ' + ', '.join(
+                    f"{r.Country} ({r.Publications})" for r in not_on_map.itertuples()) + '.'
+            st.caption(note)
             @st.fragment
             def bar_chart():
                 col11, col12 = st.columns([3,2])
