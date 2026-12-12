@@ -36,6 +36,8 @@ from events import evens_conferences
 from format_entry import _resolve_author
 
 from shared_utils import (
+    flexible_pattern,
+    contains_text,
     parse_date_column,
     sort_by_date,
     load_reviews_map,
@@ -339,7 +341,7 @@ def render_collection_profile(collection_key, df_dedup, df_duplicated):
         debounce=500,
     )
     if name:
-        df_col = df_col[df_col["Title"].str.lower().str.contains(name.lower(), na=False)]
+        df_col = df_col[contains_text(df_col["Title"], name)]
 
     # ── Metrics row ───────────────────────────────────────────────────────────
     col1, col2, col3 = st.columns([1, 2, 4])
@@ -1326,10 +1328,10 @@ with tab1:
                 def term_mask(df, term):
                     """Return a boolean Series: does this term match each row?"""
                     if "*" in term:
-                        pattern = re.escape(term).replace(r"\*", r"\w*")
+                        pattern = flexible_pattern(term).replace(r"\*", r"\w*")   # any dash/apostrophe matches any
                         regex = rf"(?i)\b{pattern}"
                     else:
-                        escaped = re.escape(term)
+                        escaped = flexible_pattern(term)   # literal, but any dash/apostrophe matches any
                         # Only use word boundaries if term starts/ends with word characters
                         prefix = r"\b" if re.match(r"\w", term[0]) else ""
                         suffix = r"\b" if re.match(r"\w", term[-1]) else ""
@@ -1348,8 +1350,8 @@ with tab1:
                         if not isinstance(text, str):
                             return False
                         words = text.lower().split()
-                        p1 = [i for i, w in enumerate(words) if re.search(rf"\b{re.escape(term1.lower())}\b", w)]
-                        p2 = [i for i, w in enumerate(words) if re.search(rf"\b{re.escape(term2.lower())}\b", w)]
+                        p1 = [i for i, w in enumerate(words) if re.search(rf"\b{flexible_pattern(term1.lower())}\b", w)]
+                        p2 = [i for i, w in enumerate(words) if re.search(rf"\b{flexible_pattern(term2.lower())}\b", w)]
                         return any(abs(a - b) <= n for a in p1 for b in p2)
                     mask = df[cols[0]].apply(check)
                     for col in cols[1:]:

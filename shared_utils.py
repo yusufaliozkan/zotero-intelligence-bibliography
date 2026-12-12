@@ -499,3 +499,29 @@ def ensure_nltk_data():
     Replaces nltk.download('all'), which re-checked ~0.8 GB of data on every page run."""
     for package in ("stopwords", "wordnet", "omw-1.4"):
         nltk.download(package, quiet=True)
+
+
+# ── Searching text: dashes and apostrophes are interchangeable ──────────────────────────────
+# Titles mix hyphens, en dashes and em dashes ("1870-1914" / "1870–1914"), and straight and curly
+# apostrophes ("Britain's" / "Britain’s"). Searches treat each group as one character.
+DASHES = "-‐‑‒–—―−"
+APOSTROPHES = "'’‘ʼ`"
+
+
+def flexible_pattern(text: str) -> str:
+    """A regular expression matching text literally, except that any dash matches any dash and any
+    apostrophe matches any apostrophe. Other special characters ( ) ? * etc. are taken literally."""
+    out = []
+    for ch in text:
+        if ch in DASHES:
+            out.append("[" + re.escape(DASHES) + "]")
+        elif ch in APOSTROPHES:
+            out.append("[" + re.escape(APOSTROPHES) + "]")
+        else:
+            out.append(re.escape(ch))
+    return "".join(out)
+
+
+def contains_text(series: pd.Series, text: str) -> pd.Series:
+    """Which rows of series contain text (any capitalisation; dashes and apostrophes interchangeable)."""
+    return series.astype("string").str.contains(flexible_pattern(text), case=False, na=False, regex=True)

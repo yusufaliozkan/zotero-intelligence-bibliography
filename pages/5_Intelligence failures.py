@@ -13,7 +13,7 @@ import numpy as np
 import re
 import matplotlib.pyplot as plt
 import nltk
-from shared_utils import ensure_nltk_data
+from shared_utils import ensure_nltk_data, contains_text
 from collection_dashboard import render_collection_dashboard
 from item_lists import render_item_list, render_bibliography
 ensure_nltk_data()  # only the small NLTK data the page needs, downloaded once per server
@@ -125,7 +125,7 @@ with st.spinner('Retrieving data & updating dashboard...'):
     # name = st.text_input("Enter keywords to search in title", key='name', placeholder='Search keyword(s)')#, debounce=250, key='name')
     name = st_keyup("Enter keywords to search in title", key='name', placeholder='Search keyword(s)', debounce=500)#, debounce=250, key='name')
     if name:
-        df_collections = df_collections[df_collections.Title.str.lower().str.contains(name.lower(), na=False)]
+        df_collections = df_collections[contains_text(df_collections.Title, name)]
 
     col1, col2, col3 = st.columns([1,2,4])
     with col1:
