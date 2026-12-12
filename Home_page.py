@@ -30,7 +30,7 @@ import uuid
 from authors_dict import get_df_authors, name_replacements
 from copyright import display_custom_license
 from sidebar_content import sidebar_content, set_page_config
-from format_entry import format_entry
+from format_entry import format_entry, library_search_link
 from smart_search import smart_search
 from events import evens_conferences
 from format_entry import _resolve_author
@@ -1021,6 +1021,8 @@ if item_key:
             pub_link = _safe(row.get('Link to publication'))
             if pub_link:
                 links_md.append(f"[:blue-badge[Publication link]]({pub_link})")
+            elif library_search_link(row):          # a book with no link: search library catalogues
+                links_md.append(f"[:gray-badge[Find in a library]]({library_search_link(row)})")
 
             oa_link = _safe(row.get('OA_link')).replace(" ", "%20")
             if oa_link:

@@ -30,7 +30,24 @@ def read_data_csv(path: str) -> pd.DataFrame:
     (e.g. all_items_duplicated.csv, 15 MB) were re-read from disk every time.
     Each caller gets its own copy, so changing the result is safe.
     """
-    return pd.read_csv(path)
+    return fill_missing_links(pd.read_csv(path))
+
+
+def fill_missing_links(df: pd.DataFrame) -> pd.DataFrame:
+    """Items with no publication link but a DOI get the DOI's address (https://doi.org/...) as their
+    link, so lists, tables, downloads and the details page all show a working Publication link."""
+    if "Link to publication" not in df.columns or "DOI" not in df.columns:
+        return df
+    link = df["Link to publication"]
+    doi = df["DOI"].astype(str).str.strip()
+    missing = link.isna() | link.astype(str).str.strip().isin(["", "nan", "None"])
+    has_doi = df["DOI"].notna() & ~doi.isin(["", "nan", "None"])
+    fill = missing & has_doi
+    if fill.any():
+        df = df.copy()
+        df.loc[fill, "Link to publication"] = doi[fill].where(doi[fill].str.startswith("http"),
+                                                               "https://doi.org/" + doi[fill])
+    return df
 
 
 def author_to_slug(name: str) -> str:

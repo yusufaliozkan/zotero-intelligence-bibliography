@@ -117,7 +117,28 @@
 #         )
 
 import pandas as pd
+import re
+from urllib.parse import quote_plus
 from authors_dict import name_replacements
+
+
+def library_search_link(row):
+    """For a book with no publication link: a WorldCat search (the world's library catalogue) for its
+    title and first author's surname. It's a search, not the item's own page, and is labelled as one."""
+    def clean(v):
+        v = "" if v is None else str(v).strip()
+        return "" if v.lower() in ("", "nan", "none") else v
+    if clean(row.get("Publication type")) != "Book" or clean(row.get("Link to publication")):
+        return ""
+    title = clean(row.get("Title"))
+    if not title:
+        return ""
+    first_author = clean(row.get("FirstName2")).split(",")[0].strip()
+    surname = first_author.split()[-1] if first_author else ""
+    # colons and brackets could be read as WorldCat search syntax ("ti:", "au:"), so they become spaces
+    title = " ".join(re.sub(r"[:;\"()\[\]{}]", " ", title).split())
+    query = f"ti:{title}" + (f" au:{surname}" if surname else "")
+    return "https://search.worldcat.org/search?q=" + quote_plus(query)
 
 _auto_replacements = {}
 try:
@@ -175,6 +196,9 @@ def format_entry(row, include_citation=True, reviews_map=None, max_reviews_inlin
     oa_url_fixed        = _clean(row.get("OA_link")).replace(" ", "%20")
 
     pub_link_badge    = f"[:blue-badge[Publication link]]({link_to_publication})" if link_to_publication else ""
+    if not pub_link_badge:
+        library_link = library_search_link(row)     # books with no link: search library catalogues
+        pub_link_badge = f"[:gray-badge[Find in a library]]({library_link})" if library_link else ""
     zotero_link_badge = f"[:red-badge[Zotero link]]({zotero_link})" if zotero_link else ""
     oa_link_text      = f"[:orange-badge[OA version]]({oa_url_fixed})" if oa_url_fixed else ""
     if citation > 0:
