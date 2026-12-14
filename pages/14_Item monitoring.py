@@ -1,6 +1,6 @@
 from pyzotero import zotero
 import pandas as pd
-from shared_utils import read_data_csv
+from shared_utils import read_data_csv, contains_text
 import streamlit as st
 from IPython.display import HTML
 import streamlit.components.v1 as components
@@ -435,7 +435,7 @@ else:
                 df_db = df_db[[last_column] + list(df_db.columns[:-1])]            
                 name = st_keyup("Enter keywords to search in title", key='name', placeholder='Search keyword(s)', debounce=500)
                 if name:
-                    df_db = df_db[df_db.Title.str.lower().str.contains(name.lower(), na=False)]
+                    df_db = df_db[contains_text(df_db.Title, name)]
                 df_db = df_db[['Include?', 'Title', 'Publication type', 'Link to publication', 'Zotero link', 'Date added', 'Date published', 'FirstName2']]
                 df_db = df_db.rename(columns={'FirstName2':'Authors'})
                 st.markdown('##### All items')

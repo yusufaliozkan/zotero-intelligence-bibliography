@@ -12,7 +12,7 @@ import plotly.express as px
 import re
 import matplotlib.pyplot as plt
 import nltk
-from shared_utils import ensure_nltk_data
+from shared_utils import ensure_nltk_data, contains_text
 from collection_dashboard import render_collection_dashboard
 ensure_nltk_data()  # only the small NLTK data the page needs, downloaded once per server
 from nltk.corpus import stopwords
@@ -207,8 +207,8 @@ with st.spinner('Retrieving data & updating dashboard...'):
         st.subheader(f"{selected_country}")
         name = st_keyup("Enter keywords to search in title", key='name', placeholder='Search keyword(s)', debounce=500)
     if name:
-        df_collections = df_collections[df_collections.Title.str.lower().str.contains(name.lower(), na=False)]
-        df_countries = df_countries[df_countries.Title.str.lower().str.contains(name.lower(), na=False)]
+        df_collections = df_collections[contains_text(df_collections.Title, name)]
+        df_countries = df_countries[contains_text(df_countries.Title, name)]
 
     if selected_country!='':
         col1, col2, col3 = st.columns([2,2,2])

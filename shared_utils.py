@@ -12,6 +12,48 @@ import numpy as np
 import pandas as pd
 import nltk
 import streamlit as st
+
+
+# ── Figures (st.metric) always show thousands separators: 99239 -> 99,239 ──────────────────
+# Applied once here, as every page imports this module, so every figure in the app (and any added
+# later) is formatted the same way. Years are left alone ("avg year" 1998, not 1,998); decimals and
+# percentages keep their format (20.99, 20%).
+def format_figure(value, label=""):
+    if "year" in str(label).lower() or isinstance(value, bool):
+        return value
+    try:
+        import numpy as _np
+        if isinstance(value, _np.generic):
+            value = value.item()
+    except ImportError:
+        pass
+    if isinstance(value, int):
+        return f"{value:,}"
+    if isinstance(value, float):
+        if value != value:                                    # NaN
+            return value
+        return f"{value:,.0f}" if value.is_integer() and abs(value) >= 1000 else (
+            f"{value:,}" if abs(value) >= 1000 else value)
+    if isinstance(value, str) and re.fullmatch(r"-?\d{4,}(\.\d+)?", value.strip()):
+        number = float(value) if "." in value else int(value)
+        return f"{number:,}"
+    return value
+
+
+if not getattr(st.delta_generator.DeltaGenerator.metric, "_formats_figures", False):
+    _original_metric = st.delta_generator.DeltaGenerator.metric
+
+    def _metric_with_commas(self, label, value, *args, **kwargs):
+        return _original_metric(self, label, format_figure(value, label), *args, **kwargs)
+
+    _metric_with_commas._formats_figures = True
+    st.delta_generator.DeltaGenerator.metric = _metric_with_commas   # container.metric(...)
+    _original_st_metric = st.metric
+
+    def _st_metric_with_commas(label, value, *args, **kwargs):
+        return _original_st_metric(label, format_figure(value, label), *args, **kwargs)
+
+    st.metric = _st_metric_with_commas                                 # st.metric(...)
 import plotly.express as px
 from wordcloud import WordCloud
 import matplotlib.pyplot as plt
@@ -30,7 +72,24 @@ def read_data_csv(path: str) -> pd.DataFrame:
     (e.g. all_items_duplicated.csv, 15 MB) were re-read from disk every time.
     Each caller gets its own copy, so changing the result is safe.
     """
-    return pd.read_csv(path)
+    return fill_missing_links(pd.read_csv(path))
+
+
+def fill_missing_links(df: pd.DataFrame) -> pd.DataFrame:
+    """Items with no publication link but a DOI get the DOI's address (https://doi.org/...) as their
+    link, so lists, tables, downloads and the details page all show a working Publication link."""
+    if "Link to publication" not in df.columns or "DOI" not in df.columns:
+        return df
+    link = df["Link to publication"]
+    doi = df["DOI"].astype(str).str.strip()
+    missing = link.isna() | link.astype(str).str.strip().isin(["", "nan", "None"])
+    has_doi = df["DOI"].notna() & ~doi.isin(["", "nan", "None"])
+    fill = missing & has_doi
+    if fill.any():
+        df = df.copy()
+        df.loc[fill, "Link to publication"] = doi[fill].where(doi[fill].str.startswith("http"),
+                                                               "https://doi.org/" + doi[fill])
+    return df
 
 
 def author_to_slug(name: str) -> str:
@@ -482,3 +541,29 @@ def ensure_nltk_data():
     Replaces nltk.download('all'), which re-checked ~0.8 GB of data on every page run."""
     for package in ("stopwords", "wordnet", "omw-1.4"):
         nltk.download(package, quiet=True)
+
+
+# ── Searching text: dashes and apostrophes are interchangeable ──────────────────────────────
+# Titles mix hyphens, en dashes and em dashes ("1870-1914" / "1870–1914"), and straight and curly
+# apostrophes ("Britain's" / "Britain’s"). Searches treat each group as one character.
+DASHES = "-‐‑‒–—―−"
+APOSTROPHES = "'’‘ʼ`"
+
+
+def flexible_pattern(text: str) -> str:
+    """A regular expression matching text literally, except that any dash matches any dash and any
+    apostrophe matches any apostrophe. Other special characters ( ) ? * etc. are taken literally."""
+    out = []
+    for ch in text:
+        if ch in DASHES:
+            out.append("[" + re.escape(DASHES) + "]")
+        elif ch in APOSTROPHES:
+            out.append("[" + re.escape(APOSTROPHES) + "]")
+        else:
+            out.append(re.escape(ch))
+    return "".join(out)
+
+
+def contains_text(series: pd.Series, text: str) -> pd.Series:
+    """Which rows of series contain text (any capitalisation; dashes and apostrophes interchangeable)."""
+    return series.astype("string").str.contains(flexible_pattern(text), case=False, na=False, regex=True)

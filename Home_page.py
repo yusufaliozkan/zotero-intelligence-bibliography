@@ -21,7 +21,7 @@ def download_nltk():
     nltk.download("omw-1.4", quiet=True)
 download_nltk()  # only runs once across all sessions
 import pydeck as pdk
-from country_map import render_country_map
+from country_map import render_country_map, clicked_country
 from countryinfo import CountryInfo
 from st_keyup import st_keyup
 from urllib.parse import urlencode
@@ -30,12 +30,14 @@ import uuid
 from authors_dict import get_df_authors, name_replacements
 from copyright import display_custom_license
 from sidebar_content import sidebar_content, set_page_config
-from format_entry import format_entry
+from format_entry import format_entry, library_search_link
 from smart_search import smart_search
 from events import evens_conferences
 from format_entry import _resolve_author
 
 from shared_utils import (
+    flexible_pattern,
+    contains_text,
     parse_date_column,
     sort_by_date,
     load_reviews_map,
@@ -339,7 +341,7 @@ def render_collection_profile(collection_key, df_dedup, df_duplicated):
         debounce=500,
     )
     if name:
-        df_col = df_col[df_col["Title"].str.lower().str.contains(name.lower(), na=False)]
+        df_col = df_col[contains_text(df_col["Title"], name)]
 
     # ── Metrics row ───────────────────────────────────────────────────────────
     col1, col2, col3 = st.columns([1, 2, 4])
@@ -1021,6 +1023,8 @@ if item_key:
             pub_link = _safe(row.get('Link to publication'))
             if pub_link:
                 links_md.append(f"[:blue-badge[Publication link]]({pub_link})")
+            elif library_search_link(row):          # a book with no link: search library catalogues
+                links_md.append(f"[:gray-badge[Find in a library]]({library_search_link(row)})")
 
             oa_link = _safe(row.get('OA_link')).replace(" ", "%20")
             if oa_link:
@@ -1324,10 +1328,10 @@ with tab1:
                 def term_mask(df, term):
                     """Return a boolean Series: does this term match each row?"""
                     if "*" in term:
-                        pattern = re.escape(term).replace(r"\*", r"\w*")
+                        pattern = flexible_pattern(term).replace(r"\*", r"\w*")   # any dash/apostrophe matches any
                         regex = rf"(?i)\b{pattern}"
                     else:
-                        escaped = re.escape(term)
+                        escaped = flexible_pattern(term)   # literal, but any dash/apostrophe matches any
                         # Only use word boundaries if term starts/ends with word characters
                         prefix = r"\b" if re.match(r"\w", term[0]) else ""
                         suffix = r"\b" if re.match(r"\w", term[-1]) else ""
@@ -1346,8 +1350,8 @@ with tab1:
                         if not isinstance(text, str):
                             return False
                         words = text.lower().split()
-                        p1 = [i for i, w in enumerate(words) if re.search(rf"\b{re.escape(term1.lower())}\b", w)]
-                        p2 = [i for i, w in enumerate(words) if re.search(rf"\b{re.escape(term2.lower())}\b", w)]
+                        p1 = [i for i, w in enumerate(words) if re.search(rf"\b{flexible_pattern(term1.lower())}\b", w)]
+                        p2 = [i for i, w in enumerate(words) if re.search(rf"\b{flexible_pattern(term2.lower())}\b", w)]
                         return any(abs(a - b) <= n for a in p1 for b in p2)
                     mask = df[cols[0]].apply(check)
                     for col in cols[1:]:
@@ -3246,43 +3250,79 @@ def render_dashboard():
 
     # ══ Topics ════════════════════════════════════════════════════════════════
     elif section == "Topics":
-        if f:
-            st.info("The country map and the people, places and organisations charts cover the **whole library**: "
-                    "they are calculated in advance and don't change with the filters. The word cloud at the "
-                    "bottom does follow the filters.")
+        # Mentions per item come from item_mentions.csv (made nightly by entity_mentions.py), so every
+        # chart here simply counts the mentions of the items the filters select, instantly.
+        @st.cache_data(show_spinner=False)
+        def load_item_mentions(file_version):
+            return pd.read_csv("item_mentions.csv", dtype=str, keep_default_na=False)
 
-        @st.cache_data
-        def load_ner_csvs():
-            return pd.read_csv("gpe.csv"), pd.read_csv("person.csv"), pd.read_csv("org.csv")
+        item_keys = df_csv["Zotero link"].astype(str).str.rstrip("/").str.split("/").str[-1]
 
-        st.markdown("##### Countries mentioned in titles")
-        df_countries = pd.read_csv("countries.csv")
-        df_countries["Country"] = df_countries["Country"].replace("UK", "United Kingdom")
-        agg = {"Count": "sum", **({"ISO3": "first"} if "ISO3" in df_countries.columns else {})}
-        df_countries = df_countries.groupby("Country", as_index=False).agg(agg)
-        df_countries = df_countries.sort_values("Count", ascending=False).reset_index(drop=True)
-        df_countries = df_countries.rename(columns={"Count": "Mentions"})
-        # Each country shaded by how often titles mention it (shared map, see country_map.py)
-        col1, col2 = st.columns([8, 3])
-        with col1:
-            not_on_map = render_country_map(df_countries, "Mentions", "mentions", key="home_country_map", height=450)
-            if not not_on_map.empty:
-                st.caption("Not on the map (no present-day country shape): " + ", ".join(
-                    f"{r.Country} ({r.Mentions})" for r in not_on_map.itertuples()) + ".")
-        with col2:
-            st.dataframe(df_countries[["Country", "Mentions"]], height=450, hide_index=True, use_container_width=True)
+        def items_mentioning(typ, names):
+            keys = set(mentions.loc[(mentions["Type"] == typ) & mentions["Name"].isin(names), "Item"])
+            return df_csv[item_keys.isin(keys)]
 
-        st.markdown("##### Places, people and organisations",
-                    help="Found in titles and abstracts with named entity recognition (NER), which picks out names "
-                         "of places, people and organisations automatically.")
-        gpe, per, org = load_ner_csvs()
-        col1, col2, col3 = st.columns(3)
-        for col, df_n, label_col, title in ((col1, gpe, "GPE", "Top 15 places"),
-                                            (col2, per, "PERSON", "Top 15 people"),
-                                            (col3, org, "ORG", "Top 15 organisations")):
-            with col:
-                df_n = df_n.head(15).rename(columns={label_col: "Name", "count": "Mentions"})
-                st.plotly_chart(hbar(df_n, "Name", "Mentions", title, height=520), use_container_width=True)
+        if os.path.exists("item_mentions.csv"):
+            mentions = load_item_mentions(os.path.getmtime("item_mentions.csv"))
+            mentions = mentions[mentions["Item"].isin(set(item_keys))]
+        else:
+            mentions = None
+
+        # ── Countries ──
+        st.markdown("##### Countries mentioned in titles",
+                    help="A title counts once for each country it names, by name or adjective "
+                         "(\"Turkey\", \"Türkiye\" or \"Turkish\").")
+        if mentions is not None:
+            countries = (mentions[mentions["Type"] == "Country"].groupby(["Name", "ISO3"]).size()
+                         .reset_index(name="Mentions").rename(columns={"Name": "Country"}))
+        else:   # before the first nightly run that makes item_mentions.csv
+            countries = pd.read_csv("countries.csv").rename(columns={"Count": "Mentions"})
+        countries["Country"] = countries["Country"].replace("UK", "United Kingdom")
+        countries = countries.sort_values("Mentions", ascending=False).reset_index(drop=True)
+        if countries.empty:
+            st.info("None of these items' titles mention a country.")
+        else:
+            col1, col2 = st.columns([8, 3])
+            with col1:
+                not_on_map = render_country_map(countries, "Mentions", "mentions", key="home_country_map",
+                                                height=450, on_click=(lambda: None) if mentions is not None else None)
+                note = ":material/touch_app: Click a country to list its items." if mentions is not None else ""
+                if not not_on_map.empty:
+                    note += " Not on the map (no present-day country shape): " + ", ".join(
+                        f"{r.Country} ({r.Mentions})" for r in not_on_map.itertuples()) + "."
+                if note:
+                    st.caption(note)
+            with col2:
+                st.dataframe(countries[["Country", "Mentions"]], height=450, hide_index=True, use_container_width=True)
+            picked_country = clicked_country("home_country_map") if mentions is not None else None
+            if picked_country:
+                name = "UK" if picked_country == "United Kingdom" else picked_country
+                item_list(items_mentioning("Country", [name]), f"Titles mentioning {picked_country}")
+
+        # ── Agencies, people, places ──
+        st.markdown("##### Intelligence agencies, people and places",
+                    help="Mentions in titles and abstracts. Agencies come from a curated list that merges each "
+                         "agency's names (MI6, SIS and Secret Intelligence Service count as one). People and places "
+                         "are found automatically, then cleaned up; countries are left to the map above.")
+        if mentions is None:
+            st.info("These charts appear after the next full database update.")
+        else:
+            lists = []
+            cols = st.columns(3)
+            for col, typ, chart_title, unit in ((cols[0], "Agency", "Top 15 intelligence agencies", "Agency"),
+                                                (cols[1], "Person", "Top 15 people", "Person"),
+                                                (cols[2], "Place", "Top 15 places (cities and regions)", "Place")):
+                with col:
+                    top = (mentions.loc[mentions["Type"] == typ, "Name"].value_counts().head(15)
+                           .rename_axis(unit).reset_index(name="Items"))
+                    if top.empty:
+                        st.info(f"No {unit.lower()} mentions for these items.")
+                        continue
+                    picked = clickable(hbar(top, unit, "Items", chart_title, height=520), f"dash_click_{typ.lower()}", axis="y")
+                    if picked:
+                        lists.append((items_mentioning(typ, picked), f"Mentioning {join_labels(picked)}"))
+            for items, heading in lists:
+                item_list(items, heading)
 
         @st.fragment
         def wordcloud_section():
