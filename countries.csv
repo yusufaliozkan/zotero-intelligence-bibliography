@@ -1,5 +1,5 @@
 Country,ISO3,Count
-UK,GBR,781
+UK,GBR,782
 Russia,RUS,604
 United States,USA,498
 Germany,DEU,330
@@ -11,8 +11,8 @@ Canada,CAN,137
 Japan,JPN,136
 Australia,AUS,128
 Iran,IRN,93
-India,IND,87
-Poland,POL,79
+India,IND,88
+Poland,POL,80
 Iraq,IRQ,78
 Netherlands,NLD,62
 Turkey,TUR,50
@@ -22,8 +22,8 @@ Italy,ITA,45
 Vietnam,VNM,42
 Sweden,SWE,40
 Romania,ROU,35
-Ireland,IRL,34
 Brazil,BRA,34
+Ireland,IRL,34
 Palestine,PSE,33
 Egypt,EGY,32
 Afghanistan,AFG,32
@@ -36,36 +36,36 @@ Syria,SYR,25
 Norway,NOR,22
 New Zealand,NZL,22
 Mexico,MEX,18
-Austria,AUT,18
 Bangladesh,BGD,18
+Austria,AUT,18
 North Korea,PRK,15
 Portugal,PRT,14
 Denmark,DNK,14
 Finland,FIN,14
-Colombia,COL,13
-Vatican,VAT,13
-Taiwan,TWN,13
 Albania,ALB,13
 Lebanon,LBN,13
+Colombia,COL,13
+Taiwan,TWN,13
 Belgium,BEL,13
+Vatican,VAT,13
 Chile,CHL,12
-Hungary,HUN,11
 Kenya,KEN,11
-Switzerland,CHE,10
+Hungary,HUN,11
 Cyprus,CYP,10
-Republic of the Congo,COG,9
-Czech Republic,CZE,9
-Yemen,YEM,9
-Singapore,SGP,9
+Switzerland,CHE,10
 Thailand,THA,9
-Algeria,DZA,8
+Yemen,YEM,9
+Republic of the Congo,COG,9
+Singapore,SGP,9
+Czech Republic,CZE,9
 Laos,LAO,8
-Ghana,GHA,7
-Libya,LBY,7
-Peru,PER,7
+Algeria,DZA,8
 Myanmar,MMR,7
+Ghana,GHA,7
+Peru,PER,7
 Sudan,SDN,7
 Bulgaria,BGR,7
+Libya,LBY,7
 Sri Lanka,LKA,6
 Hong Kong,HKG,6
 Somalia,SOM,6
