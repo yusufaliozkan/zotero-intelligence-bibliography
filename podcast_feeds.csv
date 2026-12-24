@@ -1,0 +1,12 @@
+name,rss_url,filter,active
+SpyCast,https://feeds.megaphone.fm/spycast,all,yes
+The Rest Is Classified,https://feeds.megaphone.fm/therestisclassified,all,yes
+SpyTalk,https://feeds.redcircle.com/d7fabfc8-69a5-4dcf-939b-3124a279b019,all,yes
+Secrets and Spies,https://feeds.simplecast.com/cLTfHjFw,all,yes
+SPYCRAFT 101,https://feeds.simplecast.com/ks51mpfs,all,yes
+True Spies,https://feeds.megaphone.fm/truespies,all,yes
+The World of Intelligence (Janes),https://i.janes.com/podcasts/202036442208/rss.xml,all,yes
+Cold War Conversations,https://feeds.megaphone.fm/NSR5326520675,keywords,yes
+War Studies (King's College London),http://feeds.feedburner.com/warstudies,keywords,yes
+The National Security Podcast (ANU),https://feeds.acast.com/public/shows/13de84ee-6f50-420b-9f5a-52e94d3a2597,keywords,yes
+NatSec Matters,https://rss.libsyn.com/shows/488036/destinations/4161986.xml,keywords,yes
