@@ -74,7 +74,11 @@ with st.spinner('Retrieving data & updating dashboard...'):
     col1, col2 = st.columns([5,1.6])
     with col1:
         unique_collections = list(df_collections['Collection_Name'].unique()) 
-        radio = container.radio('Select a collection', unique_collections, horizontal=True)
+        # A choice only appears when the page has more than one collection
+        if len(unique_collections) > 1:
+            radio = container.radio('Select a collection', unique_collections, horizontal=True)
+        else:
+            radio = unique_collections[0]
         # collection_name = st.selectbox('Select a collection:', clist)
         collection_name = radio
         df_collections = df_collections.loc[df_collections['Collection_Name']==collection_name]
@@ -96,7 +100,7 @@ with st.spinner('Retrieving data & updating dashboard...'):
         publications_by_type = df_collections['Publication type'].value_counts()
         collection_link = df_collections[df_collections['Collection_Name'] == collection_name]['Collection_Link'].iloc[0]
 
-    st.markdown('#### Collection theme: ' + collection_name)
+    st.markdown('#### Collection theme: ' + (collection_name.split(' ', 1)[-1] if collection_name[:1].isdigit() else collection_name))  # hide Zotero's numbering, e.g. '08 '
 
     # name = st.text_input("Enter keywords to search in title", key='name', placeholder='Search keyword(s)')#, debounce=250, key='name')
     name = st_keyup("Enter keywords to search in title", key='name', placeholder='Search keyword(s)', debounce=500)#, debounce=250, key='name')

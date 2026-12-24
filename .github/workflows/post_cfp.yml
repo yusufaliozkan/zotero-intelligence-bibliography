@@ -1,0 +1,50 @@
+name: Share calls for papers (Bluesky and LinkedIn)
+
+on:
+  schedule:
+    - cron: '41 10 * * *'  # Daily at 10:41 UTC
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Dry run: only show what would be shared'
+        type: boolean
+        default: false
+
+# Never run two at once, so nothing is posted twice.
+concurrency:
+  group: share-cfp
+  cancel-in-progress: false
+
+permissions:
+  contents: write   # to commit last_posted_cfps.json and feeds/cfp.xml
+
+jobs:
+  share_cfp:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: pip install pandas requests beautifulsoup4 atproto==0.0.56
+
+      - name: Share new calls for papers
+        run: python bluesky_posts/bluesky_cfp_bot.py
+        env:
+          BLUESKY_PASSWORD: ${{ secrets.BLUESKY_PASSWORD }}
+          DRY_RUN: ${{ inputs.dry_run }}
+
+      - name: Save what was shared
+        if: ${{ always() && inputs.dry_run != true }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add bluesky_posts/last_posted_cfps.json feeds/cfp.xml
+          git diff --staged --quiet || (git commit -m "Share calls for papers" && git pull --rebase && git push)

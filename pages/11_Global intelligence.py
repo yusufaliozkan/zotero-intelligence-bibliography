@@ -76,7 +76,7 @@ with st.spinner('Retrieving data & updating dashboard...'):
         publications_by_type = df_collections['Publication type'].value_counts()
         collection_link = df_collections[df_collections['Collection_Name'] == collection_name]['Collection_Link'].iloc[0] 
 
-        # st.markdown('#### Collection theme: ' + collection_name)
+        # st.markdown('#### Collection theme: ' + (collection_name.split(' ', 1)[-1] if collection_name[:1].isdigit() else collection_name))  # hide Zotero's numbering, e.g. '08 '
         with st.popover('More details'):
             st.info(f'''
             This collection lists academic sources that are **non-UK/US** on intelligence. 
