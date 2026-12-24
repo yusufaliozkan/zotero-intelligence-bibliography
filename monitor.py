@@ -1,5 +1,6 @@
 import pandas as pd
 import requests
+import html
 import smtplib
 import os
 import xml.etree.ElementTree as ET
@@ -7,7 +8,8 @@ from fuzzywuzzy import fuzz
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from datetime import datetime, timedelta
-from rss_feed_simple import df_podcast, df_magazines
+from rss_feed_simple import df_magazines
+from podcasts import get_new_podcasts
 
 # ---------------------------------------------------------------------------
 # CONFIG
@@ -217,17 +219,14 @@ def get_podcasts_magazines(dismissed_titles=set()):
     df_dedup = pd.read_csv('all_items.csv')
     df_lib_titles = df_dedup.dropna(subset=['Title'])[['Title']].copy()
 
-    podcast_merged = pd.merge(df_podcast, df_lib_titles, on='Title', how='left', indicator=True)
-    new_podcasts = podcast_merged[podcast_merged['_merge'] == 'left_only'].drop('_merge', axis=1).reset_index(drop=True)
-    if dismissed_titles:
-        new_podcasts = new_podcasts[~new_podcasts['Title'].str.lower().isin(dismissed_titles)].reset_index(drop=True)
+    new_podcasts, podcast_problems = get_new_podcasts(dismissed_titles)
 
     mag_merged = pd.merge(df_magazines, df_lib_titles, on='Title', how='left', indicator=True)
     new_magazines = mag_merged[mag_merged['_merge'] == 'left_only'].drop('_merge', axis=1).reset_index(drop=True)
     if dismissed_titles:
         new_magazines = new_magazines[~new_magazines['Title'].str.lower().isin(dismissed_titles)].reset_index(drop=True)
 
-    return new_podcasts, new_magazines
+    return new_podcasts, new_magazines, podcast_problems
 
 
 # ---------------------------------------------------------------------------
@@ -344,7 +343,38 @@ def podcast_to_html_table(df):
     </table>"""
 
 
-def build_email(future_df, last_30_df, last_90_df, podcast_df, magazine_df, other_df):
+def podcast_section_html(df, problems):
+    note = ''
+    if problems:
+        note = ('<p style="color:#d32f2f;font-size:13px;">Could not be checked today: '
+                f'{html.escape(", ".join(problems))}</p>')
+    if df.empty:
+        return note + '<p style="color:#888;">No new episodes found.</p>'
+    cell = 'padding:6px 8px; border-bottom:1px solid #eee;'
+    rows = ''
+    for _, row in df.iterrows():
+        badge = ('<span style="color:#d32f2f;font-weight:bold;font-size:11px;">NEW </span>'
+                 if row['New'] == 'yes' else '')
+        searched = ('<br><span style="color:#999;font-size:11px;">Found by search</span>'
+                    if row['Source'] == 'Found by search' else '')
+        rows += f"""
+        <tr>
+          <td style="{cell}">{badge}<a href="{html.escape(str(row['Link']))}" style="color:#1a0dab; text-decoration:none;">{html.escape(str(row['Title']))}</a></td>
+          <td style="{cell} color:#555;">{html.escape(str(row['Show']))}{searched}</td>
+          <td style="{cell} color:#555; white-space:nowrap;">{row['PubDate']}</td>
+        </tr>"""
+    return note + f"""
+    <table style="border-collapse:collapse; width:100%; font-family:Arial,sans-serif; font-size:13px;">
+      <thead><tr style="background:#f2f2f2;">
+        <th style="padding:6px 8px; text-align:left;">Episode</th>
+        <th style="padding:6px 8px; text-align:left;">Show</th>
+        <th style="padding:6px 8px; text-align:left;">Published</th>
+      </tr></thead>
+      <tbody>{rows}</tbody>
+    </table>"""
+
+
+def build_email(future_df, last_30_df, last_90_df, podcast_df, magazine_df, other_df, podcast_problems=()):
     today_str = datetime.today().strftime('%d %B %Y')
 
     def section(heading, table_html, count):
@@ -360,7 +390,7 @@ def build_email(future_df, last_30_df, last_90_df, podcast_df, magazine_df, othe
     {section("📅 Future / forthcoming publications", df_to_html_table(future_df), len(future_df))}
     {section("📰 Published in the last 30 days", df_to_html_table(last_30_df), len(last_30_df))}
     {section("🗂️ Published in the last 31–90 days", df_to_html_table(last_90_df), len(last_90_df))}
-    {section("🎙️ Podcasts", podcast_to_html_table(podcast_df), len(podcast_df))}
+    {section("🎙️ Podcasts", podcast_section_html(podcast_df, podcast_problems), int((podcast_df['New'] == 'yes').sum()))}
     {section("📖 Magazine articles", podcast_to_html_table(magazine_df), len(magazine_df))}
     {section("🌐 Other resources", podcast_to_html_table(other_df), len(other_df))}
     <p style="font-size:11px;color:#aaa;margin-top:32px;">Sent automatically by IntelArchive monitor · {today_str}</p>
@@ -427,7 +457,7 @@ if __name__ == '__main__':
     ].reset_index(drop=True)
 
     # Podcasts & magazines
-    new_podcasts, new_magazines = get_podcasts_magazines(dismissed_titles)
+    new_podcasts, new_magazines, podcast_problems = get_podcasts_magazines(dismissed_titles)
 
     # Other resources
     df_not = get_other_resources(df_titles, dismissed_titles)
@@ -453,8 +483,8 @@ if __name__ == '__main__':
     total_new = len(future_df) + len(last_30_df) + len(last_90_df) + len(new_podcasts) + len(new_magazines) + len(df_not)
     print(f"Found {total_new} new item(s) total.")
 
-    if total_new == 0:
+    if total_new == 0 and not podcast_problems:
         print("Nothing new today. No email sent.")
     else:
-        html = build_email(future_df, last_30_df, last_90_df, new_podcasts, new_magazines, df_not)
-        send_email(html, total_new)
+        html_body = build_email(future_df, last_30_df, last_90_df, new_podcasts, new_magazines, df_not, podcast_problems)
+        send_email(html_body, total_new)
