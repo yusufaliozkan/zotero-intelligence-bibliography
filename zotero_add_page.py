@@ -61,7 +61,8 @@ def prepare(row):
         duplicates = za.find_duplicates(item)
     except Exception as e:
         duplicates, warning = [], f"Could not check for duplicates of “{item['title']}”: {e}"
-    return {"id": za.new_write_token(), "item": item, "used": used, "duplicates": duplicates}, warning
+    return {"id": za.new_write_token(), "item": item, "used": used, "duplicates": duplicates,
+            "title_in_list": row["Title"], "doi_in_list": row["DOI"]}, warning
 
 
 def fetch_details(selected):
@@ -83,6 +84,28 @@ def fetch_details(selected):
     return drafts
 
 
+def dismiss_rows(rows):
+    """Dismiss the candidates, then redraw without them."""
+    try:
+        done = za.dismiss(rows, secret("github_token"), secret("github_repo"))
+    except za.DismissError as e:
+        st.error(str(e))
+        return
+    except Exception as e:
+        st.error(f"Could not dismiss: {e}")
+        return
+    if not done:
+        st.info("Only items from the monitor's list can be dismissed.")
+        return
+    gone = {za.normalise(d["Title"]) for d in done}
+    st.session_state["za_drafts"] = [d for d in st.session_state.get("za_drafts", [])
+                                     if za.normalise(d["title_in_list"]) not in gone]
+    st.session_state["za_undo"] = done
+    st.session_state["za_round"] = st.session_state.get("za_round", 0) + 1     # clears the ticks
+    st.session_state["za_messages"] = [("success", f"Dismissed {len(done)} item(s).")]
+    st.rerun(scope="fragment")
+
+
 def edit_draft(draft, names, default_collections):
     """Show one draft; return the edited item, or None if it is left out."""
     item, key = dict(draft["item"]), draft["id"]
@@ -92,6 +115,8 @@ def edit_draft(draft, names, default_collections):
         if draft["duplicates"]:
             st.warning("Possibly already in the library: " + "; ".join(draft["duplicates"]))
         include = st.checkbox("Add this item", value=not draft["duplicates"], key=f"inc_{key}")
+        if draft["title_in_list"] and st.button("Dismiss for good", key=f"dis_{key}"):
+            dismiss_rows([{"Title": draft["title_in_list"], "DOI": draft["doi_in_list"]}])
 
         item["title"] = st.text_input("Title", item.get("title", ""), key=f"title_{key}")
         chosen = st.multiselect("Collections (leave empty to use the ones chosen above)",
@@ -129,6 +154,14 @@ def render(load_dismissed):
 
     for kind, message in st.session_state.pop("za_messages", []):
         getattr(st, kind)(message)
+    if st.session_state.get("za_undo") and st.button("Undo last dismissal"):
+        try:
+            za.restore(st.session_state["za_undo"], secret("github_token"), secret("github_repo"))
+        except Exception as e:
+            st.error(f"Could not undo: {e}")
+        else:
+            st.session_state.pop("za_undo")
+            st.rerun(scope="fragment")
 
     # 1. Choose ---------------------------------------------------------------
     st.write("**1. Choose items**")
@@ -142,22 +175,29 @@ def render(load_dismissed):
     kinds = sorted(candidates["Type"].unique())
     picked_kinds = st.multiselect("Show", kinds, default=kinds, key="za_kinds")
     shown = candidates[candidates["Type"].isin(picked_kinds)].reset_index(drop=True)
-    shown.insert(0, "Add?", False)
+    shown.insert(0, "Select", False)
     generated = za.results_time()
     st.caption(f"{len(shown):,} item(s) not in the library yet."
                + (f" Monitor last ran {generated}." if generated else ""))
     edited = st.data_editor(
-        shown, key=f"za_table_{'_'.join(picked_kinds)}_{len(shown)}", hide_index=True,
-        use_container_width=True, disabled=[c for c in shown.columns if c != "Add?"],
+        shown, key=f"za_table_{'_'.join(picked_kinds)}_{len(shown)}_{st.session_state.get('za_round', 0)}",
+        hide_index=True,
+        use_container_width=True, disabled=[c for c in shown.columns if c != "Select"],
         column_config={"Link": st.column_config.LinkColumn("Link"), "DOI": None})
     manual = st.text_area("Or paste DOIs or links, one per line", key="za_manual")
 
-    selected = edited[edited["Add?"]].drop(columns="Add?")
+    selected = edited[edited["Select"]].drop(columns="Select")
+    ticked = selected.to_dict("records")
     by_hand = za.candidates_from_text(manual)
     if not by_hand.empty:
         selected = pd.concat([selected, by_hand], ignore_index=True)
 
-    if st.button(f"Get details ({len(selected)})", disabled=selected.empty):
+    get_col, dismiss_col = st.columns([1, 3])
+    get = get_col.button(f"Get details ({len(selected)})", disabled=selected.empty)
+    if dismiss_col.button(f"Dismiss ticked ({len(ticked)})", disabled=not ticked,
+                          help="Removes them from this list and from future monitor emails."):
+        dismiss_rows(ticked)
+    if get:
         if len(selected) > MAX_AT_ONCE:
             st.error(f"Please choose no more than {MAX_AT_ONCE} at a time.")
         else:

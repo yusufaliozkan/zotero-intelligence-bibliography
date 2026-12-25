@@ -10,6 +10,7 @@ Metadata sources
 The empty item templates come from Zotero, so only fields that Zotero accepts
 for that item type are ever sent.
 """
+import base64
 import html
 import io
 import json
@@ -173,6 +174,67 @@ def candidates_from_text(text) -> pd.DataFrame:
         rows.append({"Type": "Added by hand", "Title": "", "Date": "", "Source": "",
                      "Link": link or f"https://doi.org/{doi}", "DOI": doi})
     return pd.DataFrame(rows, columns=["Type", "Title", "Date", "Source", "Link", "DOI"])
+
+
+# ── Dismissed items ──────────────────────────────────────────────────────────
+# dismissed.csv on main is what the daily monitor reads, so dismissing here also
+# keeps the item out of future monitor emails.
+DISMISSED = "dismissed.csv"
+
+
+class DismissError(Exception):
+    pass
+
+
+def _change_dismissed(change, token, repo):
+    """Read dismissed.csv from GitHub, apply `change`, and save it back."""
+    if not token or not repo:
+        raise DismissError("The app's secrets need `github_token` and `github_repo` to save this.")
+    url = f"https://api.github.com/repos/{repo}/contents/{DISMISSED}"
+    headers = {**HEADERS, "Authorization": f"token {token}"}
+    for _ in range(3):                    # someone else may save at the same moment
+        r = requests.get(url, headers=headers, timeout=TIMEOUT)
+        if r.status_code != 200:
+            raise DismissError(f"Could not read {DISMISSED} from GitHub ({r.status_code}).")
+        text = base64.b64decode(r.json()["content"]).decode("utf-8")
+        table = pd.read_csv(io.StringIO(text), dtype=str) if text.strip() else \
+            pd.DataFrame(columns=["DOI", "Title", "dismissed_at"])
+        table = change(table)
+        body = {"message": f"Update {DISMISSED} from the Add to Zotero screen", "sha": r.json()["sha"],
+                "content": base64.b64encode(table.to_csv(index=False).encode("utf-8")).decode("ascii")}
+        saved = requests.put(url, headers=headers, json=body, timeout=TIMEOUT)
+        if saved.status_code in (200, 201):
+            _files[DISMISSED] = (time.time(), table)      # show the change straight away
+            return
+        if saved.status_code != 409:
+            raise DismissError(f"GitHub did not save the change ({saved.status_code}).")
+    raise DismissError("GitHub is busy. Please try again.")
+
+
+def dismiss(rows, token, repo) -> list:
+    """Dismiss these candidates for good. Returns what was written, for undo."""
+    now = datetime.now().isoformat()
+    new = [{"DOI": clean(row.get("DOI")), "Title": str(row.get("Title", "")).strip(), "dismissed_at": now}
+           for row in rows if str(row.get("Title", "")).strip()]
+
+    def add(table):
+        have = {normalise(t) for t in table["Title"].dropna()}
+        fresh = [n for n in new if normalise(n["Title"]) not in have]
+        return pd.concat([table, pd.DataFrame(fresh)], ignore_index=True) if fresh else table
+
+    _change_dismissed(add, token, repo)
+    return new
+
+
+def restore(entries, token, repo):
+    """Undo a dismissal."""
+    stamps = {(e["Title"], e["dismissed_at"]) for e in entries}
+
+    def remove(table):
+        keep = [(t, w) not in stamps for t, w in zip(table["Title"], table["dismissed_at"])]
+        return table[keep]
+
+    _change_dismissed(remove, token, repo)
 
 
 # ── Zotero reading ───────────────────────────────────────────────────────────
