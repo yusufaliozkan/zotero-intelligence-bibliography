@@ -186,14 +186,29 @@ class DismissError(Exception):
     pass
 
 
+def describe_token(token) -> str:
+    """Say what kind of value the app is sending, without showing any of the secret part."""
+    kinds = {"github_pat_": (93, "fine-grained token"), "ghp_": (40, "classic token")}
+    for prefix, (length, name) in kinds.items():
+        if token.startswith(prefix):
+            note = "That is the usual length, so it has probably expired or been revoked." \
+                if len(token) == length else f"It should be {length} characters, so it looks cut off or altered."
+            return f"The app is sending a {name} of {len(token)} characters. {note}"
+    return (f"The app is sending {len(token)} characters that do not start like a GitHub token "
+            "(github_pat_ or ghp_). Check the value of `github_token`.")
+
+
 def _change_dismissed(change, token, repo):
     """Read dismissed.csv from GitHub, apply `change`, and save it back."""
     if not token or not repo:
         raise DismissError("The app's secrets need `github_token` and `github_repo` to save this.")
+    token, repo = str(token).strip(), str(repo).strip()
     url = f"https://api.github.com/repos/{repo}/contents/{DISMISSED}"
     headers = {**HEADERS, "Authorization": f"token {token}"}
     for _ in range(3):                    # someone else may save at the same moment
         r = requests.get(url, headers=headers, timeout=TIMEOUT)
+        if r.status_code == 401:
+            raise DismissError(f"GitHub rejected the token (401). {describe_token(token)}")
         if r.status_code != 200:
             raise DismissError(f"Could not read {DISMISSED} from GitHub ({r.status_code}).")
         text = base64.b64decode(r.json()["content"]).decode("utf-8")
