@@ -118,7 +118,7 @@ def render(load_dismissed):
 
     # 1. Choose ---------------------------------------------------------------
     st.write("**1. Choose items**")
-    dismissed, _ = load_dismissed()
+    dismissed = za.read_repo_csv("dismissed.csv")
     titles = dismissed["Title"].dropna() if "Title" in dismissed else []
     dois = dismissed["DOI"].dropna() if "DOI" in dismissed else []
     candidates = za.load_candidates(titles, dois)
@@ -129,7 +129,9 @@ def render(load_dismissed):
     picked_kinds = st.multiselect("Show", kinds, default=kinds, key="za_kinds")
     shown = candidates[candidates["Type"].isin(picked_kinds)].reset_index(drop=True)
     shown.insert(0, "Add?", False)
-    st.caption(f"{len(shown):,} item(s) not in the library yet.")
+    generated = za.results_time()
+    st.caption(f"{len(shown):,} item(s) not in the library yet."
+               + (f" Monitor last ran {generated}." if generated else ""))
     edited = st.data_editor(
         shown, key=f"za_table_{'_'.join(picked_kinds)}_{len(shown)}", hide_index=True,
         use_container_width=True, disabled=[c for c in shown.columns if c != "Add?"],

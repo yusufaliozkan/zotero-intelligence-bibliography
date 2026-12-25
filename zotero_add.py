@@ -11,9 +11,11 @@ The empty item templates come from Zotero, so only fields that Zotero accepts
 for that item type are ever sent.
 """
 import html
+import io
 import json
 import os
 import re
+import time
 import uuid
 from datetime import date, datetime
 from urllib.parse import parse_qs, unquote, urlparse
@@ -26,6 +28,10 @@ from bs4 import BeautifulSoup
 GROUP_ID = "2514686"
 API = "https://api.zotero.org"
 CONTACT = "brief@intelarchive.io"
+# The monitor commits its results to main, so read them from there. This keeps the
+# test app (test branch) showing the same items as the latest monitor email.
+REPO_RAW = "https://raw.githubusercontent.com/yusufaliozkan/zotero-intelligence-bibliography/main/"
+CACHE_SECONDS = 300
 HEADERS = {"User-Agent": f"IntelArchive/1.0 (mailto:{CONTACT})"}
 TIMEOUT = 25
 DOI_RE = re.compile(r"10\.\d{4,9}/[^\s\"<>?#]+", re.I)
@@ -77,6 +83,40 @@ def person(full_name, role="author") -> dict:
     return {"creatorType": role, "firstName": first, "lastName": last}
 
 
+# ── Reading the repository's files ───────────────────────────────────────────
+_files = {}
+
+
+def read_repo_csv(path) -> pd.DataFrame:
+    """The latest copy on main; the app's own copy if GitHub can't be reached."""
+    cached = _files.get(path)
+    if cached and time.time() - cached[0] < CACHE_SECONDS:
+        return cached[1].copy()
+    try:
+        r = requests.get(REPO_RAW + path, headers=HEADERS, timeout=TIMEOUT)
+        r.raise_for_status()
+        df = pd.read_csv(io.BytesIO(r.content))
+        _files[path] = (time.time(), df)
+    except pd.errors.EmptyDataError:
+        df = pd.DataFrame()
+    except Exception as e:
+        print(f"Could not read {path} from main ({e}); using the app's copy.")
+        try:
+            df = pd.read_csv(path)
+        except (FileNotFoundError, pd.errors.EmptyDataError):
+            df = pd.DataFrame()
+    return df.copy()
+
+
+def results_time() -> str:
+    """When the monitor last ran (UTC), if the results say."""
+    for path in ("monitor_last30.csv", "monitor_last90.csv", "monitor_future.csv"):
+        df = read_repo_csv(path)
+        if "generated_at" in df.columns and not df.empty:
+            return pd.to_datetime(df["generated_at"].iloc[0]).strftime("%d %B %Y, %H:%M UTC")
+    return ""
+
+
 # ── Candidates from the monitor's CSV files ──────────────────────────────────
 MONITOR_FILES = [
     ("monitor_future.csv", "Journal article"),
@@ -94,20 +134,15 @@ def load_candidates(dismissed_titles=(), dismissed_dois=()) -> pd.DataFrame:
     skip_titles = {normalise(t) for t in dismissed_titles}
     skip_dois = {str(d).lower() for d in dismissed_dois}
     skip_links = set()
-    if os.path.exists("all_items.csv"):
-        lib = pd.read_csv("all_items.csv", usecols=["Title", "Link to publication", "DOI"])
+    lib = read_repo_csv("all_items.csv")
+    if not lib.empty:
         skip_titles |= {normalise(t) for t in lib["Title"].dropna()}
         skip_links = {str(x).rstrip("/").lower() for x in lib["Link to publication"].dropna()}
         skip_dois |= {find_doi(x) for x in lib["DOI"].dropna()}
 
     rows = []
     for path, kind in MONITOR_FILES:
-        if not os.path.exists(path):
-            continue
-        try:
-            df = pd.read_csv(path)
-        except pd.errors.EmptyDataError:
-            continue
+        df = read_repo_csv(path)
         for _, r in df.iterrows():
             title, link = clean(r.get("Title")), clean(r.get("Link"))
             doi = find_doi(r.get("DOI"), link)
