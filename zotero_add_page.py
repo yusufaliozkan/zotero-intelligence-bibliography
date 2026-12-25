@@ -1,4 +1,6 @@
 """The "Add to Zotero" screen of the Item monitoring admin page."""
+from concurrent.futures import ThreadPoolExecutor, as_completed
+
 import pandas as pd
 import streamlit as st
 
@@ -48,24 +50,36 @@ def text_to_authors(text, item_type):
     return creators
 
 
+def prepare(row):
+    """Look up one item. Runs in the background, so no Streamlit calls here."""
+    try:
+        item, used = za.build_item(row)
+    except Exception as e:
+        return None, f"Could not prepare “{row['Title'] or row['Link']}”: {e}"
+    warning = ""
+    try:
+        duplicates = za.find_duplicates(item)
+    except Exception as e:
+        duplicates, warning = [], f"Could not check for duplicates of “{item['title']}”: {e}"
+    return {"id": za.new_write_token(), "item": item, "used": used, "duplicates": duplicates}, warning
+
+
 def fetch_details(selected):
-    drafts = []
-    bar = st.progress(0.0, text="Looking up details…")
-    for n, (_, row) in enumerate(selected.iterrows(), start=1):
-        bar.progress(n / len(selected), text=f"Looking up {n} of {len(selected)}…")
-        try:
-            item, used = za.build_item(row)
-        except Exception as e:
-            st.error(f"Could not prepare “{row['Title'] or row['Link']}”: {e}")
-            continue
-        try:
-            duplicates = za.find_duplicates(item)
-        except Exception as e:
-            duplicates = []
-            st.warning(f"Could not check for duplicates of “{item['title']}”: {e}")
-        drafts.append({"id": za.new_write_token(), "item": item, "used": used,
-                       "duplicates": duplicates})
+    rows = [row for _, row in selected.iterrows()]
+    results = [None] * len(rows)
+    bar = st.progress(0.0, text=f"Looking up {len(rows)} item(s)…")
+    with ThreadPoolExecutor(5) as pool:
+        waiting = {pool.submit(prepare, row): n for n, row in enumerate(rows)}
+        for done, future in enumerate(as_completed(waiting), start=1):
+            results[waiting[future]] = future.result()
+            bar.progress(done / len(rows), text=f"Looked up {done} of {len(rows)}…")
     bar.empty()
+    drafts = []
+    for draft, problem in results:
+        if problem:
+            st.warning(problem)
+        if draft:
+            drafts.append(draft)
     return drafts
 
 

@@ -17,6 +17,7 @@ import os
 import re
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime
 from urllib.parse import parse_qs, unquote, urlparse
 
@@ -215,13 +216,16 @@ def find_duplicates(item) -> list:
     queries = [{"q": title[:200], "qmode": "titleCreatorYear"}]
     if doi:
         queries.append({"q": doi, "qmode": "everything"})
-    for query in queries:
-        if not query["q"]:
-            continue
+    def search(query):
         r = requests.get(f"{API}/groups/{GROUP_ID}/items/top", headers=zotero_headers(None),
                          params={**query, "limit": 25}, timeout=TIMEOUT)
         r.raise_for_status()
-        for found in r.json():
+        return r.json()
+
+    with ThreadPoolExecutor(2) as pool:
+        results = list(pool.map(search, [q for q in queries if q["q"]]))
+    for found_items in results:
+        for found in found_items:
             d = found.get("data", {})
             same = (normalise(d.get("title", "")) == normalise(title)
                     or (doi and find_doi(d.get("DOI"), d.get("url"), d.get("extra")) == doi)
@@ -309,9 +313,12 @@ def from_openalex(doi) -> dict:
 def doi_metadata(doi):
     """Crossref first; OpenAlex fills whatever Crossref leaves empty."""
     meta, used = {}, []
-    for name, fetch in (("Crossref", from_crossref), ("OpenAlex", from_openalex)):
+    with ThreadPoolExecutor(2) as pool:
+        lookups = [("Crossref", pool.submit(from_crossref, doi)),
+                   ("OpenAlex", pool.submit(from_openalex, doi))]
+    for name, lookup in lookups:
         try:
-            extra = fetch(doi)
+            extra = lookup.result()
         except Exception as e:
             print(f"{name} lookup failed for {doi}: {e}")
             continue
@@ -337,6 +344,34 @@ def show_feed_url(show, link) -> str:
     return ""
 
 
+def download_feed(url) -> str:
+    """The feed's text, kept for a while so several episodes share one download."""
+    cached = _files.get(url)
+    if cached and time.time() - cached[0] < CACHE_SECONDS * 2:
+        return cached[1]
+    r = requests.get(url, headers=HEADERS, timeout=TIMEOUT)
+    r.raise_for_status()
+    text = r.content.decode("utf-8", errors="replace")
+    _files[url] = (time.time(), text)
+    return text
+
+
+def find_episode(text, title):
+    """Return (show details, episode). Reading a whole large feed takes many
+    seconds, so pick out the one episode first and only read that."""
+    wanted = normalise(title)
+    items = list(re.finditer(r"<item[\s>].*?</item>", text, re.S))
+    for match in items:
+        found = re.search(r"<title[^>]*>(.*?)</title>", match.group(0), re.S)
+        if found and normalise(clean(re.sub(r"<!\[CDATA\[(.*?)\]\]>", r"\1", found.group(1), flags=re.S))) == wanted:
+            head = re.sub(r"^\s*<\?xml[^>]*\?>", "", text[:items[0].start()])
+            feed = feedparser.parse((head + match.group(0) + "</channel></rss>").encode("utf-8"))
+            if feed.entries:
+                return feed.feed, feed.entries[0]
+    feed = feedparser.parse(text.encode("utf-8"))            # unusual layout: read it all
+    return feed.feed, next((e for e in feed.entries if normalise(clean(e.get("title"))) == wanted), None)
+
+
 def podcast_metadata(row):
     meta = {"itemType": "podcast", "title": row["Title"], "date": row["Date"],
             "url": row["Link"], "seriesTitle": row["Source"], "creators": []}
@@ -344,24 +379,20 @@ def podcast_metadata(row):
         feed_url = show_feed_url(row["Source"], row["Link"])
         if not feed_url:
             return meta, ["monitor"]
-        r = requests.get(feed_url, headers=HEADERS, timeout=TIMEOUT)
-        r.raise_for_status()
-        feed = feedparser.parse(r.content)
+        show, entry = find_episode(download_feed(feed_url), row["Title"])
     except Exception as e:
         print(f"Podcast feed lookup failed ({row['Source']}): {e}")
         return meta, ["monitor"]
 
-    wanted = normalise(row["Title"])
-    entry = next((e for e in feed.entries if normalise(clean(e.get("title"))) == wanted), None)
     if entry is None:
         return meta, ["monitor"]
     meta.update({
-        "seriesTitle": clean(feed.feed.get("title")) or row["Source"],
-        "publisher": clean(feed.feed.get("author")),
+        "seriesTitle": clean(show.get("title")) or row["Source"],
+        "publisher": clean(show.get("author")),
         "abstractNote": clean(entry.get("summary")),
         "episodeNumber": clean(entry.get("itunes_episode")),
         "runningTime": running_time(entry.get("itunes_duration")),
-        "language": clean(feed.feed.get("language")),
+        "language": clean(show.get("language")),
         "audioFileType": next((clean(e.get("type")) for e in entry.get("enclosures", [])), ""),
     })
     page = clean(entry.get("link"))
