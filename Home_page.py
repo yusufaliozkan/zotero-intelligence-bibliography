@@ -1,6 +1,7 @@
 from pyzotero import zotero
 import pandas as pd
 import streamlit as st
+from dashboard_pdf import file_name as pdf_name, overview_pdf
 import numpy as np
 import os
 import altair as alt
@@ -2994,10 +2995,26 @@ def render_dashboard():
 
     # ══ Overview ══════════════════════════════════════════════════════════════
     if section == "Overview":
+        sel_years = f.get("years")
+        one_year = sel_years[0] if sel_years and sel_years[0] == sel_years[1] else None
+
+        def overview_report():
+            """Built only when the button is clicked."""
+            filtered = "Filtered by: " + " · ".join(parts) if f else "All items"
+            return overview_pdf(
+                "IntelArchive dashboard", filtered,
+                [("Items", f"{len(df_csv):,}"), ("Authors", f"{n_authors:,}"), ("Journals", f"{n_journals:,}"),
+                 ("Open access", f"{oa_known['is_oa'].mean():.0%}" if len(oa_known) else "–"),
+                 (f"Added in {this_year}", f"{(added.dt.year == this_year).sum():,}")],
+                df_csv, month_of=one_year, added=added)
+
+        st.download_button("Download overview (PDF)", data=overview_report,
+                           file_name=pdf_name("dashboard overview"), mime="application/pdf",
+                           on_click="ignore", icon=":material/picture_as_pdf:", key="dash_pdf")
+
         drills = []
         col1, col2 = st.columns([3, 2])
         with col1:
-            sel_years = f.get("years")
             dated = df_csv[years_num.notna()]
             with_month = dated[~dated["Year only"]]
             if sel_years and sel_years[0] == sel_years[1] and len(with_month):

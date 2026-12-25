@@ -13,6 +13,7 @@ import plotly.express as px
 import streamlit as st
 
 from authors_dict import name_replacements
+from dashboard_pdf import file_name as pdf_name, overview_pdf
 from format_entry import format_entry
 from shared_utils import render_wordcloud
 
@@ -122,6 +123,19 @@ def render_collection_dashboard(df, title, key):
     st.caption(":material/touch_app: Click a bar in a chart to list the items behind it.")
 
     if section == "Overview":
+        def overview_report():
+            """Built only when the button is clicked."""
+            metrics = [("Items", f"{len(df):,}"), ("Authors", f"{authors['Author_name'].nunique():,}"),
+                       ("Journals", f"{df.loc[df['Publication type'] == 'Journal article', 'Journal'].nunique():,}"),
+                       ("Open access", f"{oa_known['_oa'].mean():.0%}" if len(oa_known) else "–"),
+                       ("Years covered", f"{int(years.min())}–{int(years.max())}" if len(years) else "–")]
+            return overview_pdf(f"Dashboard: {title}" if len(title) < 45 else title,
+                                "Items shown on this IntelArchive page, including any filters applied there.",
+                                metrics, df)
+
+        st.download_button("Download overview (PDF)", data=overview_report, file_name=pdf_name(title),
+                           mime="application/pdf", on_click="ignore", icon=":material/picture_as_pdf:",
+                           key=k("pdf"))
         lists = []
         c1, c2 = st.columns([3, 2])
         with c1:
