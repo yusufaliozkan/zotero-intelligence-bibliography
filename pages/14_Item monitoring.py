@@ -1,4 +1,5 @@
 from pyzotero import zotero
+import zotero_add_page
 import pandas as pd
 from shared_utils import read_data_csv, contains_text
 import streamlit as st
@@ -288,9 +289,17 @@ else:
     if password_input == st.secrets['item_monitoring_password']:
         st.success('Wellcome to the admin dashboard')
 
-        admin_task = st.radio('Select an option', ['Item monitoring', 'Post publications', 'Post events'], horizontal=True)
+        admin_task = st.radio('Select an option', ['Item monitoring', 'Add to Zotero', 'Post publications', 'Post events'], horizontal=True)
 
-        if admin_task=='Post publications':
+        if admin_task=='Add to Zotero':
+            def load_dismissed_file():
+                try:
+                    return pd.read_csv('dismissed.csv'), None
+                except (FileNotFoundError, pd.errors.EmptyDataError):
+                    return pd.DataFrame(columns=['DOI', 'Title']), None
+            zotero_add_page.render(load_dismissed_file)
+
+        elif admin_task=='Post publications':
             @st.fragment
             def post_pubs():
                 st.subheader('Post publications on Bluesky', anchor=False)
