@@ -95,10 +95,22 @@ def check(files, previous, force):
 
 
 def next_version(old):
+    """The number after `old`, or None if the record has no number of its own."""
     match = re.fullmatch(r"(v?)(\d+)", str(old or "").strip())
-    if match:
-        return f"{match[1]}{int(match[2]) + 1}"
-    return datetime.date.today().strftime("%Y.%m")
+    return f"{match[1]}{int(match[2]) + 1}" if match else None
+
+
+def send_file(base, name, data, token):
+    """Put one file into the draft, replacing whatever is there under that name."""
+    there = [e["key"] for e in call("GET", f"{base}/files", token).json().get("entries", [])]
+    if name in there:
+        call("DELETE", f"{base}/files/{quote(name)}", token)
+    call("POST", f"{base}/files", token, json=[{"key": name}])
+    call("PUT", f"{base}/files/{quote(name)}/content", token, data=data,
+         headers={"Content-Type": "application/octet-stream"})
+    done = call("POST", f"{base}/files/{quote(name)}/commit", token).json()
+    if done.get("checksum") not in (None, "md5:" + hashlib.md5(data).hexdigest()):
+        raise Stop(f"{name} did not arrive intact.")
 
 
 def upload(latest_id, files, token, publish):
@@ -112,33 +124,41 @@ def upload(latest_id, files, token, publish):
 
     if not draft_files():       # keep any other files you added to the record by hand
         call("POST", f"{base}/actions/files-import", token)
-    for name in draft_files():
-        if name in files:
-            call("DELETE", f"{base}/files/{quote(name)}", token)
-    call("POST", f"{base}/files", token, json=[{"key": name} for name in files])
     for name, data in files.items():
-        call("PUT", f"{base}/files/{quote(name)}/content", token, data=data,
-             headers={"Content-Type": "application/octet-stream"})
-        done = call("POST", f"{base}/files/{quote(name)}/commit", token).json()
-        if done.get("checksum") not in (None, "md5:" + hashlib.md5(data).hexdigest()):
-            raise Stop(f"{name} did not arrive intact. Run again.")
+        for attempt in range(1, 5):
+            try:
+                send_file(base, name, data, token)
+                break
+            except Stop as e:
+                if attempt == 4:
+                    raise
+                print(f"  {name} did not go through (attempt {attempt}), trying again: {e}")
+                time.sleep(15 * attempt)
         print(f"  uploaded {name}")
+
+    # Look at the whole draft once more before going any further
+    stored = {e["key"]: e.get("checksum") for e in call("GET", f"{base}/files", token).json().get("entries", [])}
+    wrong = [n for n, d in files.items() if stored.get(n) != "md5:" + hashlib.md5(d).hexdigest()]
+    if wrong:
+        raise Stop(f"Not published. These files are missing or incomplete in the draft: {', '.join(wrong)}. Run again.")
 
     # Send the existing description back unchanged, apart from the date and version number
     record = call("GET", base, token).json()
     body = {key: record[key] for key in ("access", "files", "metadata", "custom_fields", "pids") if key in record}
     body["metadata"]["publication_date"] = datetime.date.today().isoformat()
     previous = call("GET", f"{api}/{latest_id}", token).json()["metadata"].get("version")
-    body["metadata"]["version"] = next_version(previous)
+    version = next_version(previous)
+    if version:
+        body["metadata"]["version"] = version
     call("PUT", base, token, json=body)
 
     if not publish:
-        print(f"\nDraft {body['metadata']['version']} is ready. Review it and press Publish:\n"
+        print(f"\nThe draft is ready. Review it and press Publish:\n"
               f"{ZENODO}/uploads/{draft['id']}")
         return
     published = call("POST", f"{base}/actions/publish", token).json()
     doi = published.get("pids", {}).get("doi", {}).get("identifier", "")
-    print(f"\nPublished {body['metadata']['version']}: {ZENODO}/records/{published['id']} {doi}")
+    print(f"\nPublished: {ZENODO}/records/{published['id']} {doi}")
 
 
 def main():
@@ -153,7 +173,7 @@ def main():
     latest = call("GET", f"{ZENODO}/api/records/{RECORD_ID}/versions/latest").json()
     entries = call("GET", f"{ZENODO}/api/records/{latest['id']}/files").json()["entries"]
     previous = {e["key"]: e for e in entries}
-    print(f"Latest version on Zenodo: {latest['metadata'].get('version')} (record {latest['id']})")
+    print(f"Latest version on Zenodo: record {latest['id']}")
 
     files = collect()
     check(files, previous, force)
