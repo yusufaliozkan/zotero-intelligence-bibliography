@@ -146,13 +146,18 @@ def upload(latest_id, files, token, publish):
 
     # Send the existing description back unchanged, apart from the date and version number
     record = call("GET", base, token).json()
-    body = {key: record[key] for key in ("access", "files", "metadata", "custom_fields", "pids") if key in record}
+    body = {key: record[key] for key in ("access", "metadata", "custom_fields") if key in record}
+    body["files"] = {"enabled": True}      # not the file totals Zenodo adds, only the setting
     body["metadata"]["publication_date"] = datetime.date.today().isoformat()
     previous = call("GET", f"{api}/{latest_id}", token).json()["metadata"].get("version")
     version = next_version(previous)
     if version:
         body["metadata"]["version"] = version
-    call("PUT", base, token, json=body)
+    try:
+        call("PUT", base, token, json=body)
+    except Stop as e:
+        raise Stop(f"All the files are in the draft, but its date could not be set. Do not run again: open "
+                   f"{ZENODO}/uploads/{draft['id']}, set the publication date to today and press Publish.\n{e}")
 
     if not publish:
         print(f"\nThe draft is ready. Review it and press Publish:\n"
