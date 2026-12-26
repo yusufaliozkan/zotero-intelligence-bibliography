@@ -2796,17 +2796,41 @@ def render_dashboard():
         r = PERIODS[p]
         return f"{p} ({r[0]}–{r[1]})" if p in ("Last 5 years", "Last 10 years") else p
 
+    # Date added to IntelArchive: calendar or rolling presets, or two dates of your own
+    def added_dates(df):
+        return pd.to_datetime(df["Date added"], errors="coerce", utc=True).dt.date
+    today = datetime.date.today()
+    first_added = added_dates(df_csv).min()
+    last_day = max(today, added_dates(df_csv).max())
+    def since(start):
+        return (min(max(first_added, start), last_day), last_day)
+    ADDED = {"Any time": (first_added, last_day),
+             "This month": since(today.replace(day=1)),
+             "This year": since(today.replace(month=1, day=1)),
+             "Last month": since(today - datetime.timedelta(days=30)),
+             "Last year": since((pd.Timestamp(today) - pd.DateOffset(months=12)).date()),
+             "Custom range": None}
+    def date_text(d):
+        return f"{d.day} {d:%b %Y}"
+
     # When the boxes are (re)created, e.g. on reopening the dashboard, start them from the applied filters
     for key, value in (("dash_types", saved.get("types", [])),
                        ("dash_journals", saved.get("journals", [])),
                        ("dash_collections", saved.get("collections", [])),
                        ("dash_years", saved.get("years") or (min_y, max_y)),
-                       ("dash_period", saved.get("period", "All years"))):
+                       ("dash_period", saved.get("period", "All years")),
+                       ("dash_from", (saved.get("added") or (first_added, last_day))[0]),
+                       ("dash_to", (saved.get("added") or (first_added, last_day))[1]),
+                       ("dash_added_period", saved.get("added_period", "Any time"))):
         if key not in st.session_state:
             st.session_state[key] = value
     y0, y1 = st.session_state["dash_years"]
     if not (min_y <= y0 <= y1 <= max_y):
         st.session_state["dash_years"] = (max(min_y, min(y0, max_y)), min(max_y, max(y1, min_y)))
+
+    for key, fallback in (("dash_from", first_added), ("dash_to", last_day)):
+        value = st.session_state[key] or fallback        # an emptied box means "no limit"
+        st.session_state[key] = max(first_added, min(value, last_day))
 
     def apply_dashboard_filters():
         prev = st.session_state.get("dash_filters", {})
@@ -2826,12 +2850,34 @@ def render_dashboard():
             period = "All years"
         st.session_state["dash_period"] = period
         st.session_state["dash_years"] = years
+
+        # Date added works the same way as the publication period
+        prev_added_period = prev.get("added_period", "Any time")
+        prev_added = tuple(prev.get("added") or (first_added, last_day))
+        added_period = st.session_state["dash_added_period"]
+        start = st.session_state["dash_from"] or first_added
+        end = st.session_state["dash_to"] or last_day
+        picked = (min(start, end), max(start, end))      # dates entered the wrong way round still work
+        if added_period != prev_added_period and added_period != "Custom range":
+            added_range = ADDED[added_period]
+        elif picked != prev_added:
+            added_period, added_range = "Custom range", picked
+        elif added_period == "Custom range":
+            added_range = picked
+        else:
+            added_range = ADDED[added_period]
+        if added_range == (first_added, last_day):
+            added_period = "Any time"
+        st.session_state["dash_added_period"] = added_period
+        st.session_state["dash_from"], st.session_state["dash_to"] = added_range
         st.session_state["dash_filters"] = {k: v for k, v in {
             "types":       [v for v in st.session_state["dash_types"] if v in type_options],
             "journals":    [v for v in st.session_state["dash_journals"] if v in journal_options],
             "collections": [v for v in st.session_state["dash_collections"] if v in collection_options],
             "years":       years if years != (min_y, max_y) else None,
             "period":      period if period != "All years" else None,
+            "added":        added_range if added_period != "Any time" else None,
+            "added_period": added_period if added_period != "Any time" else None,
         }.items() if v}
 
     def reset_dashboard_filters():
@@ -2841,6 +2887,9 @@ def render_dashboard():
         st.session_state["dash_collections"] = []
         st.session_state["dash_years"] = (min_y, max_y)
         st.session_state["dash_period"] = "All years"
+        st.session_state["dash_from"] = first_added
+        st.session_state["dash_to"] = last_day
+        st.session_state["dash_added_period"] = "Any time"
 
     with st.expander("**Filters**", expanded=bool(saved)):
         with st.form("dashboard_filters", border=False):
@@ -2848,6 +2897,17 @@ def render_dashboard():
             with fc1:
                 st.multiselect("Publication type", type_options, key="dash_types", placeholder="All types")
                 st.multiselect("Journal", journal_options, key="dash_journals", placeholder="All journals")
+                st.radio("Date added to IntelArchive", list(ADDED), key="dash_added_period", horizontal=True,
+                         help="This month and This year follow the calendar. Last month is the past "
+                              "30 days and Last year the past 12 months. Changing a date below switches "
+                              "to Custom range automatically.")
+                d1, d2 = st.columns(2)
+                with d1:
+                    st.date_input("From", min_value=first_added, max_value=last_day, key="dash_from",
+                                  format="DD/MM/YYYY")
+                with d2:
+                    st.date_input("To", min_value=first_added, max_value=last_day, key="dash_to",
+                                  format="DD/MM/YYYY")
             with fc2:
                 st.multiselect("Collection", collection_options, key="dash_collections",
                                format_func=remove_numbers, placeholder="All collections")
@@ -2881,6 +2941,10 @@ def render_dashboard():
         if f.get("years"):
             yrs = pd.to_numeric(df["Date year"], errors="coerce")
             df = df[yrs.between(f["years"][0], f["years"][1])]
+        if f.get("added"):
+            # A preset is worked out afresh each day; a custom range stays as chosen
+            start, end = ADDED.get(f.get("added_period")) or f["added"]
+            df = df[added_dates(df).between(start, end)]
         return df
 
     df_csv = apply_filters(df_csv, by_collection_rows=False)
@@ -2894,6 +2958,13 @@ def render_dashboard():
         if f.get("years"):
             label = f"{f['years'][0]}–{f['years'][1]}"
             parts.append(f"{f['period'].lower()} ({label})" if f.get("period") in ("Last 5 years", "Last 10 years") else label)
+        if f.get("added"):
+            start, end = ADDED.get(f.get("added_period")) or f["added"]
+            span = f"{date_text(start)} to {date_text(end)}"
+            words = {"This month": "added this month", "This year": "added this year",
+                     "Last month": "added in the last 30 days", "Last year": "added in the last 12 months"}
+            name = words.get(f.get("added_period"))
+            parts.append(f"{name} ({span})" if name else f"added {span}")
         st.info(f"Showing **{len(df_csv):,}** items filtered by: " + " · ".join(parts) + ".")
     else:
         st.caption(f"Showing all **{len(df_csv):,}** items.")

@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 import pandas as pd
 import streamlit as st
 
+import collection_suggest
 import zotero_add as za
 
 MAX_AT_ONCE = 20
@@ -119,8 +120,15 @@ def edit_draft(draft, names, default_collections):
             dismiss_rows([{"Title": draft["title_in_list"], "DOI": draft["doi_in_list"]}])
 
         item["title"] = st.text_input("Title", item.get("title", ""), key=f"title_{key}")
-        chosen = st.multiselect("Collections (leave empty to use the ones chosen above)",
-                                list(names), format_func=names.get, key=f"col_{key}")
+        if "suggested" not in draft:
+            draft["suggested"] = collection_suggest.suggest(item.get("title"), item.get("abstractNote"), names)
+        chosen = st.multiselect("Collections", list(names), default=[k for k in draft["suggested"] if k in names],
+                                format_func=names.get, key=f"col_{key}")
+        if draft["suggested"]:
+            st.caption(":material/auto_awesome: Suggested from similar items in your library. "
+                       "Remove any that don't fit, or add others.")
+        else:
+            st.caption("No confident suggestion for this item. Please choose.")
         item["creators"] = text_to_authors(
             st.text_area("Authors, one per line: Last, First", authors_to_text(item.get("creators", [])),
                          key=f"au_{key}"), item["itemType"])
@@ -140,7 +148,7 @@ def edit_draft(draft, names, default_collections):
         for _, row in edited.iterrows():
             item[row["Field"]] = "" if pd.isna(row["Value"]) else str(row["Value"])
 
-        item["collections"] = chosen or list(default_collections)
+        item["collections"] = list(dict.fromkeys([*chosen, *default_collections]))
     return item if include else None
 
 
@@ -214,7 +222,7 @@ def add_screen():
     except Exception as e:
         st.error(f"Could not load the collections from Zotero: {e}")
         return
-    default_collections = st.multiselect("Collections for all items below", list(names),
+    default_collections = st.multiselect("Also add every item below to", list(names),
                                          format_func=names.get, key="za_default_col")
     ready = []
     for draft in drafts:
