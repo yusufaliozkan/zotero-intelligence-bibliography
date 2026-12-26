@@ -33,6 +33,8 @@ SHEETS = {                      # file name on Zenodo: sheet tab (the gid in its
     "events_database - cfps.csv": "135096406",
     "events_database - cfps_v2.csv": "1589739166",
 }
+# Zenodo's firewall can refuse (403, "unusual traffic") scripts that do not say who they are
+USER_AGENT = "IntelArchive-Publisher/1.0 (+https://github.com/yusufaliozkan/zotero-intelligence-bibliography)"
 SMALLEST_ALLOWED = 0.8          # compared with the same file in the last version
 
 
@@ -41,7 +43,7 @@ class Stop(Exception):
 
 
 def call(method, url, token=None, expect=(200, 201, 202, 204), **kwargs):
-    headers = kwargs.pop("headers", {})
+    headers = {"User-Agent": USER_AGENT, **kwargs.pop("headers", {})}
     if token:
         headers["Authorization"] = f"Bearer {token}"
     for attempt in range(1, 4):
