@@ -1,7 +1,8 @@
 from pyzotero import zotero
 import pandas as pd
 import streamlit as st
-from dashboard_pdf import file_name as pdf_name, overview_pdf
+from dashboard_pdf import dashboard_pdf, file_name as pdf_name
+from shared_utils import _generate_wordcloud_image
 import numpy as np
 import os
 import altair as alt
@@ -3001,15 +3002,25 @@ def render_dashboard():
         def overview_report():
             """Built only when the button is clicked."""
             filtered = "Filtered by: " + " · ".join(parts) if f else "All items"
-            return overview_pdf(
+            found = None
+            if os.path.exists("item_mentions.csv"):
+                found = pd.read_csv("item_mentions.csv", dtype=str, keep_default_na=False)
+                keys = df_csv["Zotero link"].astype(str).str.rstrip("/").str.split("/").str[-1]
+                found = found[found["Item"].isin(set(keys))]
+
+            def cloud():
+                return _generate_wordcloud_image(tuple(df_csv["Title"].fillna("")), "Top words in titles")
+
+            return dashboard_pdf(
                 "IntelArchive dashboard", filtered,
                 [("Items", f"{len(df_csv):,}"), ("Authors", f"{n_authors:,}"), ("Journals", f"{n_journals:,}"),
                  ("Open access", f"{oa_known['is_oa'].mean():.0%}" if len(oa_known) else "–"),
                  (f"Added in {this_year}", f"{(added.dt.year == this_year).sum():,}")],
-                df_csv, month_of=one_year, added=added)
+                df_csv, month_of=one_year, added=added, collections=df_collections_2,
+                mentions=found, wordcloud=cloud)
 
-        st.download_button("Download overview (PDF)", data=overview_report,
-                           file_name=pdf_name("dashboard overview"), mime="application/pdf",
+        st.download_button("Download dashboard (PDF)", data=overview_report,
+                           file_name=pdf_name("dashboard"), mime="application/pdf",
                            on_click="ignore", icon=":material/picture_as_pdf:", key="dash_pdf")
 
         drills = []
