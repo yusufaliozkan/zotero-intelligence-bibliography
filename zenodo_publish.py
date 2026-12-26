@@ -14,8 +14,10 @@ import hashlib
 import io
 import os
 import re
+import smtplib
 import sys
 import time
+from email.message import EmailMessage
 from urllib.parse import quote
 
 import pandas as pd
@@ -58,6 +60,29 @@ def call(method, url, token=None, expect=(200, 201, 202, 204), **kwargs):
             if r.status_code < 500 and r.status_code != 429 or attempt == 3:
                 raise Stop(f"{method} {url} gave {r.status_code}: {r.text[:300]}")
         time.sleep(10 * attempt)
+
+
+def notify(subject, text):
+    """Email NOTIFY_EMAIL about the run. A mail problem never fails the run itself."""
+    env = {k: os.environ.get(k, "").strip() for k in
+           ("NOTIFY_EMAIL", "SMTP_SERVER", "SMTP_PORT", "SMTP_USER", "SMTP_PASSWORD", "DIGEST_FROM")}
+    missing = [k for k, v in env.items() if not v and k != "DIGEST_FROM"]
+    if missing:
+        print(f"No email sent: {', '.join(missing)} not set.")
+        return
+    message = EmailMessage()
+    message["Subject"] = subject
+    message["From"] = f"IntelArchive <{env['DIGEST_FROM'] or env['SMTP_USER']}>"
+    message["To"] = env["NOTIFY_EMAIL"]
+    message.set_content(text)
+    try:
+        with smtplib.SMTP(env["SMTP_SERVER"], int(env["SMTP_PORT"]), timeout=60) as server:
+            server.starttls()
+            server.login(env["SMTP_USER"], env["SMTP_PASSWORD"])
+            server.send_message(message)
+        print("Email notification sent.")
+    except Exception as e:
+        print(f"The email could not be sent: {e}")
 
 
 def collect():
@@ -162,10 +187,16 @@ def upload(latest_id, files, token, publish):
     if not publish:
         print(f"\nThe draft is ready. Review it and press Publish:\n"
               f"{ZENODO}/uploads/{draft['id']}")
+        notify("IntelArchive: a Zenodo draft is waiting for you",
+               f"Review it and press Publish:\n{ZENODO}/uploads/{draft['id']}")
         return
     published = call("POST", f"{base}/actions/publish", token).json()
     doi = published.get("pids", {}).get("doi", {}).get("identifier", "")
     print(f"\nPublished: {ZENODO}/records/{published['id']} {doi}")
+    notify("IntelArchive: a new dataset version is on Zenodo",
+           f"It is now available:\n{ZENODO}/records/{published['id']}\n"
+           + (f"https://doi.org/{doi}\n" if doi else "")
+           + "\nFiles:\n" + "\n".join(f"- {name}" for name in files))
 
 
 def main():
@@ -200,4 +231,6 @@ if __name__ == "__main__":
     try:
         main()
     except Stop as e:
+        if os.environ.get("MODE") == "publish":
+            notify("IntelArchive: the Zenodo update failed", str(e))
         sys.exit(str(e))

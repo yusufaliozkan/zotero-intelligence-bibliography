@@ -38,3 +38,9 @@ jobs:
           ZENODO_TOKEN: ${{ secrets.ZENODO_TOKEN }}
           MODE: ${{ inputs.mode || 'publish' }}    # the monthly run publishes
           FORCE: ${{ inputs.force || 'false' }}
+          NOTIFY_EMAIL: ${{ secrets.NOTIFY_EMAIL }}    # your own address, not the digest group
+          SMTP_SERVER: ${{ secrets.SMTP_SERVER }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          DIGEST_FROM: ${{ secrets.DIGEST_FROM }}
