@@ -144,8 +144,7 @@ def edit_draft(draft, names, default_collections):
     return item if include else None
 
 
-@st.fragment
-def render(load_dismissed):
+def add_screen():
     st.subheader("Add items to the Zotero library", anchor=False)
     api_key = secret("zotero_api_key")
     if not api_key:
@@ -165,7 +164,7 @@ def render(load_dismissed):
 
     # 1. Choose ---------------------------------------------------------------
     st.write("**1. Choose items**")
-    dismissed = za.read_repo_csv("dismissed.csv")
+    dismissed = za.dismissed_list(secret("github_token"), secret("github_repo"))
     titles = dismissed["Title"].dropna() if "Title" in dismissed else []
     dois = dismissed["DOI"].dropna() if "DOI" in dismissed else []
     candidates = za.load_candidates(titles, dois)
@@ -264,3 +263,46 @@ def render(load_dismissed):
     st.session_state["za_drafts"] = [d for d in drafts if d["item"]["title"] in failed_titles]
     st.session_state["za_token"] = za.new_write_token()
     st.rerun(scope="fragment")
+
+
+def change_list(action, message):
+    try:
+        action(secret("github_token"), secret("github_repo"))
+    except Exception as e:
+        st.error(f"Could not save the change: {e}")
+        return
+    st.session_state.pop("za_undo", None)
+    st.session_state["za_round"] = st.session_state.get("za_round", 0) + 1
+    st.session_state["za_messages"] = [("success", message)]
+    st.rerun(scope="fragment")
+
+
+def dismissed_panel():
+    if not st.toggle("View / manage dismissed items", key="za_show_dismissed"):
+        return
+    with st.container(border=True):
+        table = za.dismissed_list(secret("github_token"), secret("github_repo"))
+        if table.empty:
+            st.write("No dismissed items.")
+            return
+        st.caption(f"{len(table):,} dismissed item(s), newest first. They are left out of this list "
+                   "and of the monitor emails.")
+        shown = table.sort_values("dismissed_at", ascending=False, na_position="last").reset_index(drop=True)
+        shown.insert(0, "Select", False)
+        edited = st.data_editor(shown, hide_index=True, key=f"za_dismissed_{st.session_state.get('za_round', 0)}_{len(shown)}",
+                                disabled=[c for c in shown.columns if c != "Select"])
+        ticked = edited.loc[edited["Select"], "Title"].dropna().tolist()
+        if st.button(f"Bring back selected ({len(ticked)})", disabled=not ticked):
+            change_list(lambda t, r: za.bring_back(ticked, t, r), f"Brought back {len(ticked)} item(s).")
+        sure = st.checkbox("I want to clear dismissed items", key="za_sure")
+        old_col, all_col = st.columns([2, 3])
+        if old_col.button("Clear those over 30 days old", disabled=not sure):
+            change_list(lambda t, r: za.clear_dismissed(t, r, 30), "Cleared items dismissed over 30 days ago.")
+        if all_col.button("Clear all", disabled=not sure):
+            change_list(za.clear_dismissed, "Cleared the dismissed list.")
+
+
+@st.fragment
+def render():
+    add_screen()
+    dismissed_panel()
