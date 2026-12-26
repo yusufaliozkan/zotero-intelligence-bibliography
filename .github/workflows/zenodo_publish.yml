@@ -1,0 +1,40 @@
+name: Publish data to Zenodo
+
+on:
+  schedule:
+    - cron: '17 3 1 * *'    # 03:17 UTC on the 1st of each month
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'check: test only. draft: prepare on Zenodo for review. publish: release it'
+        type: choice
+        options: [check, draft, publish]
+        default: check
+      force:
+        description: 'Carry on even if a file has shrunk a lot'
+        type: boolean
+        default: false
+
+concurrency:
+  group: zenodo
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install requests pandas
+      - run: python zenodo_publish.py
+        env:
+          ZENODO_TOKEN: ${{ secrets.ZENODO_TOKEN }}
+          MODE: ${{ inputs.mode || 'publish' }}    # the monthly run publishes
+          FORCE: ${{ inputs.force || 'false' }}

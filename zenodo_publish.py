@@ -1,0 +1,176 @@
+"""Publish the IntelArchive data files to Zenodo as a new version of the dataset.
+
+The CSV files come from this repository and the events / calls-for-papers sheets
+from Google Sheets. A published Zenodo version cannot be withdrawn by this script
+(or easily at all), so every file is checked before anything is uploaded.
+
+MODE  check    download and check the files, change nothing (no token needed)
+      draft    also build the new version on Zenodo, for you to review and publish
+      publish  build it and publish it
+FORCE true     carry on even if a file has shrunk a lot since the last version
+"""
+import datetime
+import hashlib
+import io
+import os
+import re
+import sys
+import time
+from urllib.parse import quote
+
+import pandas as pd
+import requests
+
+ZENODO = os.environ.get("ZENODO_URL", "https://zenodo.org")
+RECORD_ID = "20291777"          # any version of the dataset; the newest is looked up each time
+SHEET_ID = "10ezNUOUpzBayqIMJWuS_zsvwklxP49zlfBWsiJI6aqI"
+REPO_FILES = ["all_items.csv", "all_items_duplicated.csv", "book_reviews.csv", "citations.csv"]
+SHEETS = {                      # file name on Zenodo: sheet tab (the gid in its address)
+    "events_database - events_v1.csv": "0",
+    "events_database - events_v2.csv": "1941981997",
+    "events_database - conferences.csv": "939232836",
+    "events_database - conferences_v2.csv": "312814443",
+    "events_database - cfps.csv": "135096406",
+    "events_database - cfps_v2.csv": "1589739166",
+}
+SMALLEST_ALLOWED = 0.8          # compared with the same file in the last version
+
+
+class Stop(Exception):
+    pass
+
+
+def call(method, url, token=None, expect=(200, 201, 202, 204), **kwargs):
+    headers = kwargs.pop("headers", {})
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    for attempt in range(1, 4):
+        try:
+            r = requests.request(method, url, headers=headers, timeout=180, **kwargs)
+        except requests.exceptions.RequestException as e:
+            if attempt == 3:
+                raise Stop(f"{method} {url} failed: {e}")
+        else:
+            if r.status_code in expect:
+                return r
+            if r.status_code < 500 and r.status_code != 429 or attempt == 3:
+                raise Stop(f"{method} {url} gave {r.status_code}: {r.text[:300]}")
+        time.sleep(10 * attempt)
+
+
+def collect():
+    """Every file to be published, as {name: bytes}."""
+    files = {}
+    for name in REPO_FILES:
+        if not os.path.exists(name):
+            raise Stop(f"{name} is not in the repository.")
+        with open(name, "rb") as f:
+            files[name] = f.read()
+    for name, gid in SHEETS.items():
+        url = f"https://docs.google.com/spreadsheets/d/{SHEET_ID}/export?format=csv&gid={gid}"
+        files[name] = call("GET", url).content
+    return files
+
+
+def check(files, previous, force):
+    problems = []
+    for name, data in files.items():
+        if data.lstrip()[:1] == b"<":
+            problems.append(f"{name}: got a web page instead of a CSV (is the sheet still shared by link?)")
+            continue
+        try:
+            rows = len(pd.read_csv(io.BytesIO(data), dtype=str))
+        except Exception as e:
+            problems.append(f"{name}: cannot be read as a CSV ({e})")
+            continue
+        old = previous.get(name, {}).get("size", 0)
+        print(f"  {name}: {rows:,} rows, {len(data) / 1024:,.0f} kB (last version {old / 1024:,.0f} kB)")
+        if rows == 0:
+            problems.append(f"{name}: has no rows")
+        elif len(data) < old * SMALLEST_ALLOWED and not force:
+            problems.append(f"{name}: is much smaller than in the last version. "
+                            "If that is intended, run again with 'force' ticked.")
+    if problems:
+        raise Stop("Nothing was sent to Zenodo:\n- " + "\n- ".join(problems))
+
+
+def next_version(old):
+    match = re.fullmatch(r"(v?)(\d+)", str(old or "").strip())
+    if match:
+        return f"{match[1]}{int(match[2]) + 1}"
+    return datetime.date.today().strftime("%Y.%m")
+
+
+def upload(latest_id, files, token, publish):
+    api = f"{ZENODO}/api/records"
+    # Zenodo hands back the same draft if one is already waiting, so reruns are safe
+    draft = call("POST", f"{api}/{latest_id}/versions", token).json()
+    base = f"{api}/{draft['id']}/draft"
+
+    def draft_files():
+        return [e["key"] for e in call("GET", f"{base}/files", token).json().get("entries", [])]
+
+    if not draft_files():       # keep any other files you added to the record by hand
+        call("POST", f"{base}/actions/files-import", token)
+    for name in draft_files():
+        if name in files:
+            call("DELETE", f"{base}/files/{quote(name)}", token)
+    call("POST", f"{base}/files", token, json=[{"key": name} for name in files])
+    for name, data in files.items():
+        call("PUT", f"{base}/files/{quote(name)}/content", token, data=data,
+             headers={"Content-Type": "application/octet-stream"})
+        done = call("POST", f"{base}/files/{quote(name)}/commit", token).json()
+        if done.get("checksum") not in (None, "md5:" + hashlib.md5(data).hexdigest()):
+            raise Stop(f"{name} did not arrive intact. Run again.")
+        print(f"  uploaded {name}")
+
+    # Send the existing description back unchanged, apart from the date and version number
+    record = call("GET", base, token).json()
+    body = {key: record[key] for key in ("access", "files", "metadata", "custom_fields", "pids") if key in record}
+    body["metadata"]["publication_date"] = datetime.date.today().isoformat()
+    previous = call("GET", f"{api}/{latest_id}", token).json()["metadata"].get("version")
+    body["metadata"]["version"] = next_version(previous)
+    call("PUT", base, token, json=body)
+
+    if not publish:
+        print(f"\nDraft {body['metadata']['version']} is ready. Review it and press Publish:\n"
+              f"{ZENODO}/uploads/{draft['id']}")
+        return
+    published = call("POST", f"{base}/actions/publish", token).json()
+    doi = published.get("pids", {}).get("doi", {}).get("identifier", "")
+    print(f"\nPublished {body['metadata']['version']}: {ZENODO}/records/{published['id']} {doi}")
+
+
+def main():
+    mode = os.environ.get("MODE", "check")
+    force = os.environ.get("FORCE", "").lower() == "true"
+    token = os.environ.get("ZENODO_TOKEN", "").strip()
+    if mode not in ("check", "draft", "publish"):
+        raise Stop(f"Unknown MODE '{mode}'.")
+    if mode != "check" and not token:
+        raise Stop("The ZENODO_TOKEN secret is missing.")
+
+    latest = call("GET", f"{ZENODO}/api/records/{RECORD_ID}/versions/latest").json()
+    entries = call("GET", f"{ZENODO}/api/records/{latest['id']}/files").json()["entries"]
+    previous = {e["key"]: e for e in entries}
+    print(f"Latest version on Zenodo: {latest['metadata'].get('version')} (record {latest['id']})")
+
+    files = collect()
+    check(files, previous, force)
+    changed = [n for n, d in files.items()
+               if previous.get(n, {}).get("checksum") != "md5:" + hashlib.md5(d).hexdigest()]
+    if not changed:
+        print("\nNothing has changed since the last version, so no new one is needed.")
+        return
+    print(f"\nChanged since the last version: {', '.join(changed)}")
+    if mode == "check":
+        print("Check only: nothing was sent to Zenodo.")
+        return
+    upload(latest["id"], files, token, publish=mode == "publish")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Stop as e:
+        sys.exit(str(e))
