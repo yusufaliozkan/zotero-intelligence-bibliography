@@ -127,6 +127,7 @@ MONITOR_FILES = [
     ("monitor_podcasts.csv", "Podcast"),
     ("monitor_magazines.csv", "Magazine article"),
     ("monitor_other.csv", "Other"),
+    ("monitor_theses.csv", "Thesis"),
 ]
 
 
@@ -522,6 +523,22 @@ def running_time(value) -> str:
     return f"{hours}:{minutes:02d}:{seconds:02d}" if hours else f"{minutes}:{seconds:02d}"
 
 
+# ── Metadata: theses ─────────────────────────────────────────────────────────
+def thesis_metadata(row):
+    """Details come from the theses search, which already has the abstract."""
+    meta = {"itemType": "thesis", "title": row["Title"], "date": row["Date"], "url": row["Link"],
+            "university": row["Source"], "DOI": row["DOI"], "creators": []}
+    found = read_repo_csv("monitor_theses.csv")
+    if not found.empty:
+        match = found[found["Title"].map(normalise) == normalise(row["Title"])]
+        if not match.empty:
+            first = match.iloc[0]
+            meta["abstractNote"] = clean(first.get("Abstract"))
+            meta["creators"] = [person(name) for name in clean(first.get("Author")).split(";")
+                                if name.strip()]
+    return meta, ["theses search"]
+
+
 # ── Metadata: web pages and magazines ────────────────────────────────────────
 def page_metadata(row):
     link = row["Link"]
@@ -590,6 +607,8 @@ def build_item(row):
     link = row["Link"]
     if row["Type"] == "Podcast":
         meta, used = podcast_metadata(row)
+    elif row["Type"] == "Thesis":
+        meta, used = thesis_metadata(row)
     else:
         doi = row["DOI"] or find_doi(link)
         meta, used = doi_metadata(doi) if doi else ({}, [])
