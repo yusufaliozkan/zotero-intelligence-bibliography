@@ -1,0 +1,31 @@
+name: Theses search
+
+on:
+  schedule:
+    - cron: '23 5 2 * *'   # 05:23 UTC on the 2nd of each month
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  search:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install pandas requests
+      - name: Search OpenAlex
+        env:
+          OPENALEX_API_KEY: ${{ secrets.OPENALEX_API_KEY_2 }}
+        run: python theses_search.py
+      - name: Save the results
+        run: |
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add monitor_theses.csv
+          git diff --cached --quiet || (git commit -m "Update theses search results" && git pull --rebase && git push)
