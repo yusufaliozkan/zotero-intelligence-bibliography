@@ -19,7 +19,7 @@ import re
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from urllib.parse import parse_qs, unquote, urlparse
 
 import feedparser
@@ -250,6 +250,41 @@ def restore(entries, token, repo):
         return table[keep]
 
     _change_dismissed(remove, token, repo)
+
+
+def dismissed_list(token, repo):
+    """The current dismissed list, straight from GitHub so it is never a stale copy."""
+    token, repo = str(token or "").strip(), str(repo or "").strip()
+    if token and repo:
+        try:
+            r = requests.get(f"https://api.github.com/repos/{repo}/contents/{DISMISSED}",
+                             headers={**HEADERS, "Authorization": f"token {token}"}, timeout=TIMEOUT)
+            if r.status_code == 200:
+                text = base64.b64decode(r.json()["content"]).decode("utf-8")
+                table = pd.read_csv(io.StringIO(text), dtype=str)
+                _files[DISMISSED] = (time.time(), table)
+                return table
+        except Exception:
+            pass                  # fall back to the public copy
+    return read_repo_csv(DISMISSED)
+
+
+def bring_back(titles, token, repo):
+    """Take these titles off the dismissed list."""
+    wanted = {normalise(t) for t in titles}
+    _change_dismissed(lambda table: table[~table["Title"].fillna("").map(normalise).isin(wanted)], token, repo)
+
+
+def clear_dismissed(token, repo, older_than_days=None):
+    """Empty the dismissed list, or only the entries older than a number of days."""
+    def clear(table):
+        if older_than_days is None:
+            return table.iloc[0:0]
+        when = pd.to_datetime(table["dismissed_at"], errors="coerce")
+        cutoff = datetime.now() - timedelta(days=older_than_days)
+        return table[~(when < cutoff)]        # entries with no date are kept
+
+    _change_dismissed(clear, token, repo)
 
 
 # ── Zotero reading ───────────────────────────────────────────────────────────
