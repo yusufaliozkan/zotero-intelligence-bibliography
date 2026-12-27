@@ -4,6 +4,7 @@ Two sources:
   1. The shows listed in podcast_feeds.csv, read straight from their RSS feeds.
      filter = all       -> every episode of the show is listed
      filter = keywords  -> only episodes that look intelligence-related
+     days   = all       -> the whole back catalogue (empty: the last FEED_DAYS days)
   2. A keyword search of Apple's podcast directory, to catch episodes from
      shows that are not in the list (marked "Found by search").
 
@@ -84,13 +85,14 @@ def from_feeds(now):
             continue
 
         only_relevant = str(show.get("filter", "all")).strip().lower() == "keywords"
+        whole_show = str(show.get("days", "")).strip().lower() == "all"
         for entry in feed.entries:
             stamp = entry.get("published_parsed") or entry.get("updated_parsed")
             title = plain(entry.get("title", ""))
             if not stamp or not title:
                 continue
             published = datetime(*stamp[:6], tzinfo=timezone.utc)
-            if published < cutoff or published > now + timedelta(days=1):
+            if (published < cutoff and not whole_show) or published > now + timedelta(days=1):
                 continue
             if only_relevant and not is_relevant(f"{title}. {plain(entry.get('summary', ''))[:600]}"):
                 continue
