@@ -587,7 +587,7 @@ def render_collection_profile(collection_key, df_dedup, df_duplicated):
                     options=[5, 10, 15, 20, 25, 30], value=10,
                     key="col_profile_pub_slider",
                 )
-                df_pub = df_col["Publisher"].value_counts().head(number).reset_index()
+                df_pub = df_col.loc[df_col["Publication type"] != "Podcast", "Publisher"].value_counts().head(number).reset_index()
                 df_pub.columns = ["Publisher", "Count"]
                 fig = px.bar(df_pub, x="Publisher", y="Count", color="Publisher",
                              title=f"Top {number} publishers")
@@ -3272,7 +3272,7 @@ def render_dashboard():
                 number = st.slider("Number to show", 5, 30, 10, key="dash_n_publishers")
             with c2:
                 as_table = st.toggle("Show as tables", key="dash_publishers_table")
-            pubs = (df_csv["Publisher"].dropna().value_counts().head(number)
+            pubs = (df_csv.loc[df_csv["Publication type"] != "Podcast", "Publisher"].dropna().value_counts().head(number)
                     .rename_axis("Publisher").reset_index(name="Items"))
             jours = (df_csv.loc[df_csv["Publication type"] == "Journal article", "Journal"].dropna()
                      .value_counts().head(number).rename_axis("Journal").reset_index(name="Articles"))

@@ -233,7 +233,7 @@ def _authors_page(df, number):
 
 def _publishers_page(df):
     fig = _page("Publishers & journals")
-    publishers = df["Publisher"].dropna().value_counts().head(10)
+    publishers = df.loc[df["Publication type"] != "Podcast", "Publisher"].dropna().value_counts().head(10)
     journals = df.loc[df["Publication type"] == "Journal article", "Journal"].dropna().value_counts().head(10)
     _sideways(fig, 0.58, 0.29, f"Top {len(publishers)} publishers", publishers)
     _sideways(fig, 0.18, 0.29, f"Top {len(journals)} journals (by articles)", journals)
