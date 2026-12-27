@@ -8,7 +8,7 @@ import collection_suggest
 import zotero_add as za
 
 MAX_AT_ONCE = 20
-MAIN_FIELDS = ("title", "creators", "date", "url", "abstractNote")
+MAIN_FIELDS = ("title", "thesisType", "creators", "date", "url", "abstractNote")
 HIDDEN = ("itemType", "tags", "collections", "relations")
 
 
@@ -120,6 +120,8 @@ def edit_draft(draft, names, default_collections):
             dismiss_rows([{"Title": draft["title_in_list"], "DOI": draft["doi_in_list"]}])
 
         item["title"] = st.text_input("Title", item.get("title", ""), key=f"title_{key}")
+        if "thesisType" in item:
+            item["thesisType"] = st.text_input("Type", item["thesisType"], key=f"type_{key}")
         if "suggested" not in draft:
             draft["suggested"] = collection_suggest.suggest(item.get("title"), item.get("abstractNote"), names)
         chosen = st.multiselect("Collections", list(names), default=[k for k in draft["suggested"] if k in names],

@@ -621,6 +621,8 @@ def build_item(row):
         meta[key] = meta.get(key) or fallback
     if meta["itemType"] == "journalArticle" and not meta.get("publicationTitle"):
         meta["publicationTitle"] = row["Source"]
+    if meta["itemType"] == "thesis":
+        meta["thesisType"] = meta.get("thesisType") or "PhD thesis"
 
     item = template(meta["itemType"])
     for key in list(item):
