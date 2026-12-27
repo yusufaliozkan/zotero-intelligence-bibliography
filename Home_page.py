@@ -127,10 +127,10 @@ COLLECTION_HIERARCHY = {
 # Full key → name mapping
 COLLECTION_KEY_MAP = {
     "CN9F5URY": "00 Intelligence bibliographies",
-    "DS3WDJUS": "01.1 Pre-Napoleonic Wars",
-    "8XA7D88D": "01.2 Napoleonic Wars",
-    "9DTPTK46": "01.3 1800-1914",
-    "BNPYHVD4": "01.4 WW1 (First Wold War)",
+    "DS3WDJUS": "01.1 Ancient, medieval, and early modern",
+    "8XA7D88D": "01.2 Napoleonic Wars (1789-1815)",
+    "9DTPTK46": "01.3 The Nineteenth Century (1815-1914)",
+    "BNPYHVD4": "01.4 WW1 (First World War)",
     "MP7FJ9UA": "01.5 Inter-war period",
     "SCCGXHMZ": "01.6 WW2 (Second World War)",
     "CZT6L9T7": "01.7 Cold War",
