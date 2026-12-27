@@ -208,7 +208,7 @@ def render_collection_dashboard(df, title, key):
         with c2:
             as_table = st.toggle("Show as tables", key=k("publishers_table"))
         articles = df[df["Publication type"] == "Journal article"]
-        pubs = df["Publisher"].dropna().value_counts().head(number).rename_axis("Publisher").reset_index(name="Items")
+        pubs = df.loc[df["Publication type"] != "Podcast", "Publisher"].dropna().value_counts().head(number).rename_axis("Publisher").reset_index(name="Items")
         jours = articles["Journal"].dropna().value_counts().head(number).rename_axis("Journal").reset_index(name="Articles")
         lists = []
         c1, c2 = st.columns(2)
