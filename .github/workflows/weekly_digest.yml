@@ -68,4 +68,11 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add feeds/digest.xml
-          git diff --staged --quiet || (git commit -m "Add weekly digest to feed" && git pull --rebase && git push)
+          git diff --staged --quiet && exit 0
+          git commit -m "Add weekly digest to feed"
+          # Other commits (database updates, dismissed items) can land at the same moment
+          for attempt in 1 2 3 4 5; do
+            git pull --rebase && git push && exit 0
+            sleep $((attempt * 10))
+          done
+          exit 1
