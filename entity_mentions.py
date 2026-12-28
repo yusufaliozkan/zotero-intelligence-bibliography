@@ -72,7 +72,9 @@ AGENCIES = {
 }
 
 # Never counted as people (podcast hosts named in every episode description, abbreviations, etc.)
-NOT_PEOPLE = {"Andrew Hammond", "Harry Kemsley", "Sean Corbett", "IC", "Twitter", "MI6", "GRU", "Allied", "Congress", "Brexit", "Covid", "COVID",
+NOT_PEOPLE = {"Andrew Hammond", "Harry Kemsley", "Sean Corbett", "David McCloskey", "Gordon Corera", "Gordon",
+              "Andrew", "David", "Harry", "Join Intohistory", "Tony Pastor", "Dom Johnson", "Becki Hills", "Alfie Rowe", "Emma Jackson", "Joe Pettit",
+              "IC", "Twitter", "MI6", "GRU", "Allied", "Congress", "Brexit", "Covid", "COVID",
               "Cold War", "God", "Lenin's", "Bond"}
 
 # Spellings of the same person (checked before any automatic merging)
@@ -130,6 +132,27 @@ def _is_country(text, country_patterns):
     return any(p.fullmatch(text) for p in country_patterns)
 
 
+# ── Podcast descriptions: adverts and production credits are not about the episode ──────────
+# Everything from these points on is left out
+END_OF_DESCRIPTION = re.compile(
+    r"-{5,}|_{5,}|\*{5,}"
+    r"|Learn more about your ad choices|Hosted on Acast|Become a supporter of this podcast"
+    r"|(?:Video Editor|Social Producer|Assistant Producer|Series Producer|Senior Producer|Exec(?:utive)? Producer"
+    r"|Head of History|Producers?)\s*:|Produced by\s")
+SEGMENT = re.compile(r"(?<=[.!?])\s+|\n+")
+REPEATED = 4        # a sentence found in this many episodes is boilerplate
+
+
+def clean_podcast_abstracts(abstracts):
+    """Cut adverts and credits, then drop sentences that many episodes share."""
+    cut = []
+    for text in abstracts:
+        end = END_OF_DESCRIPTION.search(text)
+        cut.append([x.strip() for x in SEGMENT.split(text[:end.start()] if end else text) if x.strip()])
+    seen = Counter(x for parts in cut for x in set(parts) if len(x) > 25)
+    return [" ".join(x for x in parts if seen[x] < REPEATED) for parts in cut]
+
+
 def extract_mentions(df, nlp=None, progress=None):
     """df: the items (needs 'Zotero link', 'Title', 'Abstract', 'FirstName2').
     nlp: a loaded spaCy model (for people and places); None skips them.
@@ -137,7 +160,11 @@ def extract_mentions(df, nlp=None, progress=None):
     df = df.drop_duplicates(subset="Zotero link").reset_index(drop=True)
     items = df["Zotero link"].astype(str).str.rstrip("/").str.split("/").str[-1]
     titles = df["Title"].fillna("").astype(str)
-    texts = (titles + ". " + df["Abstract"].fillna("").astype(str)).str.strip()
+    abstracts = df["Abstract"].fillna("").astype(str)
+    if "Publication type" in df:
+        podcasts = df["Publication type"] == "Podcast"
+        abstracts.loc[podcasts] = clean_podcast_abstracts(abstracts[podcasts])
+    texts = (titles + ". " + abstracts).str.strip()
     rows = []
 
     # Countries (titles, as on the map)
