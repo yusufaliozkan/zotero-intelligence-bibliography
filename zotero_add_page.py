@@ -161,16 +161,19 @@ def add_screen():
         st.warning("To add items, put a Zotero API key with write access to the group in the app's "
                    "secrets as `zotero_api_key`. You can still look items up and preview them.")
 
-    for kind, message in st.session_state.pop("za_messages", []):
-        getattr(st, kind)(message)
-    if st.session_state.get("za_undo") and st.button("Undo last dismissal"):
-        try:
-            za.restore(st.session_state["za_undo"], secret("github_token"), secret("github_repo"))
-        except Exception as e:
-            st.error(f"Could not undo: {e}")
-        else:
-            st.session_state.pop("za_undo")
-            st.rerun(scope="fragment")
+    # Messages that come and go stay inside fixed containers. Without them, everything
+    # further down shifts when one disappears, and open items snap shut.
+    with st.container():
+        for kind, message in st.session_state.pop("za_messages", []):
+            getattr(st, kind)(message)
+        if st.session_state.get("za_undo") and st.button("Undo last dismissal"):
+            try:
+                za.restore(st.session_state["za_undo"], secret("github_token"), secret("github_repo"))
+            except Exception as e:
+                st.error(f"Could not undo: {e}")
+            else:
+                st.session_state.pop("za_undo")
+                st.rerun(scope="fragment")
 
     # 1. Choose ---------------------------------------------------------------
     st.write("**1. Choose items**")
@@ -206,12 +209,13 @@ def add_screen():
     if dismiss_col.button(f"Dismiss ticked ({len(ticked)})", disabled=not ticked,
                           help="Removes them from this list and from future monitor emails."):
         dismiss_rows(ticked)
-    if get:
-        if len(selected) > MAX_AT_ONCE:
-            st.error(f"Please choose no more than {MAX_AT_ONCE} at a time.")
-        else:
-            st.session_state["za_drafts"] = fetch_details(selected)
-            st.session_state["za_token"] = za.new_write_token()
+    with st.container():        # progress bar and warnings (see above)
+        if get:
+            if len(selected) > MAX_AT_ONCE:
+                st.error(f"Please choose no more than {MAX_AT_ONCE} at a time.")
+            else:
+                st.session_state["za_drafts"] = fetch_details(selected)
+                st.session_state["za_token"] = za.new_write_token()
 
     drafts = st.session_state.get("za_drafts", [])
     if not drafts:
