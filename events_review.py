@@ -61,15 +61,55 @@ def open_tab(kind):
     return account.open_by_key(es.SHEET_ID).get_worksheet_by_id(int(es.SHEET_TABS[kind][0]))
 
 
-def add_to_sheet(entry):
-    tab = open_tab(entry["kind"])
+def add_to_sheet(*entries):
+    """Add entries of one kind to its tab, in a single request."""
+    tab = open_tab(entries[0]["kind"])
     headings = [h.strip() for h in tab.row_values(1)]
-    values = sheet_values(entry, datetime.now(ZoneInfo("Europe/London")))
+    now = datetime.now(ZoneInfo("Europe/London"))
+    rows = [sheet_values(entry, now) for entry in entries]
+    values = rows[0]
     missing = [h for h in values if h not in headings and h.lower() != "details"]
     if missing:
         raise ValueError(f"The sheet tab has no column called: {', '.join(missing)}")
-    tab.append_row([as_text(str(values.get(h, ""))) for h in headings], table_range="A1",
-                   value_input_option="USER_ENTERED", insert_data_option="INSERT_ROWS")
+    tab.append_rows([[as_text(str(row.get(h, ""))) for h in headings] for row in rows], table_range="A1",
+                    value_input_option="USER_ENTERED", insert_data_option="INSERT_ROWS")
+
+
+def problem(entry) -> str:
+    """Why this entry cannot be added yet, or nothing."""
+    if not entry["name"].strip() or not entry["date"] or not entry["link"].strip():
+        return "the name, link and date are needed"
+    if entry["kind"] == "Conference" and (not entry["date_end"] or entry["date_end"] < entry["date"]):
+        return "the last day cannot be before the first day"
+    return ""
+
+
+def add_all(entries):
+    """Add every complete entry that is not in the sheet by now. entries: [(key, entry)]."""
+    try:
+        known = es.sheet_rows()                  # a fresh read, not the cached one
+        ready, skipped, there = [], [], []
+        for key, entry in entries:
+            if problem(entry):
+                skipped.append(f"{entry['name']} ({problem(entry)})")
+            elif es.is_known({**entry, "date": entry["date"].isoformat()}, known):
+                there.append(key)
+            else:
+                ready.append((key, entry))
+        if ready:
+            add_to_sheet(*(entry for _, entry in ready))
+    except Exception as e:
+        st.error(f"Could not add to the sheet: {type(e).__name__} {e}")
+        return
+    st.session_state.setdefault("ev_added", set()).update([k for k, _ in ready] + there)
+    st.session_state["ev_round"] = st.session_state.get("ev_round", 0) + 1     # unticks the boxes
+    sheet_rows.clear()
+    message = f"Added {len(ready)} to the sheet. The Events page shows them within an hour."
+    if there:
+        message += f" Already in the sheet: {len(there)}."
+    if skipped:
+        message += " Not added: " + "; ".join(skipped) + "."
+    finish("warning" if skipped else "success", message)
 
 
 # ── Dismissed entries (kept in the repository) ───────────────────────────────
@@ -151,10 +191,8 @@ def entry_form(row, key, can_write):
 
     add, dismiss = st.columns(2)
     if add.button("Add to the Events page", type="primary", key=f"ev_add_{key}", disabled=not can_write):
-        if not entry["name"].strip() or not entry["date"] or not entry["link"].strip():
-            st.error("The name, link and date are needed.")
-        elif kind == "Conference" and (not entry["date_end"] or entry["date_end"] < entry["date"]):
-            st.error("The last day cannot be before the first day.")
+        if problem(entry):
+            st.error(f"Not added: {problem(entry)}.")
         else:
             try:
                 add_to_sheet(entry)
@@ -175,6 +213,7 @@ def entry_form(row, key, can_write):
         else:
             st.session_state["ev_undo"] = key
             finish("success", f"Dismissed “{row['name']}”.")
+    return entry
 
 
 @st.fragment
@@ -224,6 +263,7 @@ def render():
         st.markdown(f"**{heading} ({len(these)})**")
         if kind == "Call for papers":
             st.caption("Calls added here are also shared automatically on Bluesky and LinkedIn.")
+        entries = []
         for row in these:
             when = day(row["date"])
             label = f"{when:%d %b %Y} · {row['name']}" if when else f"Date to check · {row['name']}"
@@ -233,4 +273,10 @@ def render():
                 st.caption(f"From: {row['source']}")
                 if not when:
                     st.caption("The source's date could not be read. Please set it from the page.")
-                entry_form(row, es.key_of(row), can_write)
+                key = es.key_of(row)
+                entries.append((key, entry_form(row, key, can_write)))
+        noun = heading.lower()
+        sure = st.checkbox(f"I have checked the {noun} and want to add them all",
+                           key=f"ev_sure_{kind}_{st.session_state.get('ev_round', 0)}", disabled=not can_write)
+        if st.button(f"Add all {noun} ({len(entries)})", key=f"ev_all_{kind}", disabled=not (can_write and sure)):
+            add_all(entries)
