@@ -211,9 +211,10 @@ def render():
     today = date.today()
     hidden = set(dismissed_table()["key"]) | st.session_state.get("ev_added", set())
     rows = [r for r in table.to_dict("records")
-            if es.key_of(r) not in hidden and not es.is_over(r, today) and not es.is_known(r, known)]
-    st.caption(f"{len(rows)} to review. Entries that are over, dismissed or already in the sheet "
-               "are left out. Check the details before adding: they are copied from the organiser's page.")
+            if es.key_of(r) not in hidden and (r.get("past") or not es.is_over(r, today))
+            and not es.is_known(r, known)]
+    st.caption(f"{len(rows)} to review. Dismissed entries, ones already in the sheet and ones "
+               "that are over (unless you asked for a past month) are left out. Check the details before adding: they are copied from the organiser's page.")
 
     for kind, heading in (("Event", "Events"), ("Conference", "Conferences"),
                           ("Call for papers", "Calls for papers")):
@@ -226,6 +227,8 @@ def render():
         for row in these:
             when = day(row["date"])
             label = f"{when:%d %b %Y} · {row['name']}" if when else f"Date to check · {row['name']}"
+            if es.is_over(row, today):
+                label += " (past)"
             with st.expander(label.replace("[", "(").replace("]", ")")):
                 st.caption(f"From: {row['source']}")
                 if not when:

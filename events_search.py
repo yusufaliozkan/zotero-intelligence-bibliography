@@ -7,9 +7,11 @@ Sources are listed in event_sources.csv:
 Only basic facts and the link are taken from a source. The details text comes from
 the organiser's own page (or the calendar entry), and is edited before it is added.
 Anything already in the Google Sheet, or over, is left out. Results go to
-monitor_events.csv. No Streamlit code here, so it can be tested on its own.
+monitor_events.csv. To catch up on a past month, set PAST_DIGEST (for example
+"dec-2026"): that digest's events and conferences are listed even though they are over. No Streamlit code here, so it can be tested on its own.
 """
 import json
+import os
 import re
 import sys
 from datetime import date, datetime, timezone
@@ -30,7 +32,7 @@ SHEET_TABS = {
 RESULTS = "monitor_events.csv"
 SOURCES = "event_sources.csv"
 COLUMNS = ["kind", "name", "organiser", "link", "date", "date_end", "venue", "location",
-           "details", "source", "found_at"]
+           "details", "source", "found_at", "past"]
 HEADERS = {"User-Agent": "IntelArchive/1.0 (mailto:brief@intelarchive.io)"}
 TIMEOUT = 25
 MAX_DETAILS = 2000
@@ -246,6 +248,21 @@ def from_kcsi(source, today):
     return found
 
 
+def from_past_digest(source, month):
+    """Events and conferences from an earlier month's digest, kept although they are over."""
+    url = f"{source['url'].rstrip('/')}/{month}"
+    r = requests.get(url, headers=HEADERS, timeout=TIMEOUT)
+    if r.status_code != 200:
+        raise RuntimeError(f"{url} returned {r.status_code}. Write the month as in its address, e.g. dec-2026")
+    items = [i for i in parse_kcsi(r.text, url) if i["kind"] != "Call for papers"]
+    print(f"  {url}: {len(items)} events and conferences")
+    if not items:
+        raise RuntimeError(f"nothing read from {url}")
+    for item in items:
+        item["past"] = "yes"
+    return items
+
+
 # ── Calendar feeds ───────────────────────────────────────────────────────────
 def parse_ics(raw, source_name):
     raw = re.sub(r"\r?\n[ \t]", "", raw)                    # join folded lines
@@ -401,6 +418,15 @@ def main():
             print(f"  FAILED: {e}")
             failed.append(source["name"])
 
+    months = [m for m in re.split(r"[\s,]+", os.environ.get("PAST_DIGEST", "").lower()) if m]
+    for month in months:
+        for source in (s for s in sources if s["type"] == "kcsi"):
+            try:
+                found = from_past_digest(source, month) + found     # first, so they keep the mark
+            except Exception as e:
+                print(f"  FAILED: {e}")
+                failed.append(month)
+
     known = sheet_rows()
     try:
         old = pd.read_csv(RESULTS, dtype=str).fillna("").to_dict("records")
@@ -410,12 +436,15 @@ def main():
     # Keep earlier finds that are still to come: a digest drops out after its month.
     keep, seen = [], []
     for item in found + old:
-        if not item["name"] or is_over(item, today) or is_known(item, known):
+        previous = before.get(key_of(item))
+        if previous and previous.get("past"):              # asked for in an earlier run
+            item["past"] = previous["past"]
+        over = is_over(item, today) and not item.get("past")
+        if not item["name"] or over or is_known(item, known):
             continue
         if is_known(item, seen):                            # listed twice
             continue
         seen.append((item["kind"], normalise(item["name"]), clean_link(item["link"]), item["date"]))
-        previous = before.get(key_of(item))
         if previous:                                        # no need to fetch again
             item["details"] = item["details"] or previous["details"]
             item["found_at"] = previous["found_at"]
