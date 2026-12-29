@@ -1,5 +1,6 @@
 import streamlit as st
 
+import events_review
 import zotero_add_page
 from copyright import display_custom_license
 from sidebar_content import set_page_config, sidebar_content
@@ -23,7 +24,11 @@ if not password_input:
 elif password_input != st.secrets["item_monitoring_password"]:
     st.error("Wrong password")
 else:
-    zotero_add_page.render()
+    publications, events = st.tabs(["Publications", "Events"])
+    with publications:
+        zotero_add_page.render()
+    with events:
+        events_review.render()
 
 st.write("---")
 

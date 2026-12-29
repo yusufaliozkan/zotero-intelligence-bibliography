@@ -386,5 +386,16 @@ with tab3:
             st.caption('Details:'+'\n '+ df_cfp['details'].iloc[i])
 
 st.write('---')
+st.subheader('Acknowledgements', anchor=False)
+st.markdown("""
+Some of the events, conferences and calls for papers on this page were found through these sources,
+with thanks to the people who compile them:
+
+- [King's Centre for the Study of Intelligence (KCSI)](https://kcsi.uk), monthly digest
+- [Cambridge Intelligence Seminar](https://talks.cam.ac.uk/show/archive/101278/), listed on talks.cam
+
+Descriptions come from the organisers' own announcements. Please follow each link for the latest information.
+""")
+st.write('---')
 display_custom_license()
 
