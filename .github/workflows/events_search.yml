@@ -1,0 +1,41 @@
+name: Events search
+
+on:
+  schedule:
+    - cron: '17 6 * * 1'   # 06:17 UTC every Monday
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: events-search
+  cancel-in-progress: false
+
+jobs:
+  search:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install pandas requests beautifulsoup4 rapidfuzz
+      - name: Search the sources
+        run: python events_search.py
+      - name: Save the results
+        if: always()     # keep what was found even if one source failed
+        run: |
+          [ -f monitor_events.csv ] || exit 0
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add monitor_events.csv
+          git diff --cached --quiet && exit 0
+          git commit -m "Update events search results"
+          for attempt in 1 2 3 4 5; do
+            git pull --rebase && git push && exit 0
+            sleep 15
+          done
+          exit 1
