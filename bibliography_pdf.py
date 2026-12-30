@@ -14,7 +14,7 @@ from fpdf import FPDF
 
 LOGO = Path(__file__).parent / "images/01_logo/IntelArchive_Digital_Logo_Colour-Positive.png"
 FONTS = Path(matplotlib.get_data_path()) / "fonts/ttf"
-SITE = "https://intelligence.streamlit.app"
+SITE = "https://intelarchive.io"
 GREY = (102, 102, 102)
 LINK = (20, 90, 160)
 MARGIN, INDENT, LINE = 20, 8, 5.2                 # millimetres
@@ -191,11 +191,9 @@ def build_pdf(references, title, link=None):
         pdf.multi_cell(pdf.epw - 40, 5, f"Only the first {MOST:,} are included ({more:,} more). "
                        "Narrow the search to get the rest.", align="L", new_x="LMARGIN", new_y="NEXT")
     if link:
-        pdf.set_right_margin(MARGIN + 40)                        # stay clear of the logo
         pdf.set_text_color(5, 99, 193)
-        pdf.write(5, link, link=link)                            # long search links wrap
+        pdf.write(5, "See the results on IntelArchive", link=link)
         pdf.ln(5)
-        pdf.set_right_margin(MARGIN)
     pdf.set_text_color(0, 0, 0)
     pdf.set_y(max(pdf.get_y() + 6, 36))
 
