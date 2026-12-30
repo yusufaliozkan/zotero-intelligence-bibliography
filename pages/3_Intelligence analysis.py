@@ -2,6 +2,7 @@ from pyzotero import zotero
 import pandas as pd
 from shared_utils import read_data_csv
 import streamlit as st
+from downloads import download_menu, in_order, toolbar
 from IPython.display import HTML
 import streamlit.components.v1 as components
 import numpy as np
@@ -108,7 +109,7 @@ with st.spinner('Retrieving data & updating dashboard...'):
     if name:
         df_collections = df_collections[contains_text(df_collections.Title, name)]
 
-    col1, col2, col3 = st.columns([1,2,4])
+    col1, col2, col3, dl_slot = toolbar(3)
     with col1:
         container_metric = st.container()
     with col2:
@@ -136,12 +137,6 @@ with st.spinner('Retrieving data & updating dashboard...'):
             df_collections = df_collections[df_collections['Publication type'].isin(types)]
             df_collections = df_collections.reset_index(drop=True)
             df_collections['FirstName2'] = df_collections['FirstName2'].map(name_replacements).fillna(df_collections['FirstName2'])
-            df_download = df_collections[['Publication type','Title','FirstName2','Abstract','Date published','Publisher','Journal','Link to publication','Zotero link']]
-            df_download = df_download.reset_index(drop=True)
-            df_download['Abstract'] = df_download['Abstract'].str.replace('\n', ' ')
-            def convert_df(df_download):
-                return df_download.to_csv(index=False).encode('utf-8-sig')
-            csv = convert_df(df_download)
             today = datetime.date.today().isoformat()
             num_items_collections = len(df_collections)
             publications_by_type = df_collections['Publication type'].value_counts()
@@ -175,8 +170,6 @@ with st.spinner('Retrieving data & updating dashboard...'):
             citation_count = df_collections['Citation'].sum()
 
 
-            a = f'{collection_name}_{today}'
-            st.download_button('Download collection', csv, (a+'.csv'), mime="text/csv", key='download-csv-4', icon=":material/download:")
 
     container_metric.metric(label="Items found", value=num_items_collections, help=breakdown_string)
     container_citation.metric(label="Number of citations", value=int(citation_count))
@@ -233,6 +226,9 @@ with st.spinner('Retrieving data & updating dashboard...'):
             else: #elif sort_by == 'Date added :arrow_down:':
                 df_collections = df_collections.sort_values(by=['Date added'], ascending=False)
                 df_collections = df_collections.reset_index()
+
+            with dl_slot:
+                download_menu(df_collections, collection_name, 'dl_collection', f"https://intelligence.streamlit.app/Intelligence_analysis?collection_id={collection_link.rstrip('/').split('/')[-1]}")
 
             if view == 'Basic list':
                 render_item_list(df_collections, sort_by, display2, reviews_map, f'collection_{collection_name}')
