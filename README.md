@@ -11,7 +11,7 @@
 
 IntelArchive is a database of sources on intelligence studies and intelligence history. The sources are collected by hand in the [Intelligence bibliography Zotero group library](https://www.zotero.org/groups/2514686/intelligence_bibliography), and the website reads them through the Zotero API.
 
-**Website:** [intelligence.streamlit.app](https://intelligence.streamlit.app/)
+**Website:** [intelarchive.io](https://intelarchive.io/)
 
 ## What you can find on the website
 
