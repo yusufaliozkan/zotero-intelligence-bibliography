@@ -4,6 +4,7 @@ Shared by Global intelligence and the collection pages, so every list behaves th
 """
 import streamlit as st
 
+from bibliography_pdf import pdf_button
 from format_entry import format_entry
 
 PAGE_SIZE = 25
@@ -63,8 +64,19 @@ def render_item_list(df, sort_by, show_abstracts, reviews_map, list_id):
     show_more_buttons(len(ordered), list_id)
 
 
+def bibliography_title(list_id):
+    """'collection_01 Intelligence history_bib' -> '01 Intelligence history'."""
+    if list_id == 'all_countries_bib':
+        return 'All countries'
+    for start in ('collection_', 'country_'):
+        if list_id.startswith(start):
+            return list_id[len(start):].removesuffix('_bib')
+    return 'Bibliography'
+
+
 def render_bibliography(df, list_id):
-    """Formatted references, 25 at a time."""
+    """Formatted references, 25 at a time. The PDF holds all of them."""
+    pdf_button(df, bibliography_title(list_id), f'pdf_{list_id}')
     visible = items_to_show(df, list_id)
     st.markdown('<p><p>'.join(visible['bibliography'].fillna('').astype(str)), unsafe_allow_html=True)
     show_more_buttons(len(df), list_id)

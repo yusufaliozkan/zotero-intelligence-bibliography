@@ -522,7 +522,7 @@ def render_collection_profile(collection_key, df_dedup, df_duplicated):
                     df_zot = read_data_csv("zotero_citation_format.csv")
                     df_zot.drop(columns=["Unnamed: 0"], errors="ignore", inplace=True)
                     df_col = pd.merge(df_col, df_zot, on="zotero_item_key", how="left")
-                    display_bibliographies(df_col)
+                    display_bibliographies(df_col, display_name)
 
     with tab2:
         st.header("Dashboard")
@@ -842,7 +842,7 @@ def render_author_profile(author_name, df_dedup, df_duplicated, df_authors):
             )
             df_zot = read_data_csv("zotero_citation_format.csv")
             display_bibliographies(
-                pd.merge(adf, df_zot, on="zotero_item_key", how="left")
+                pd.merge(adf, df_zot, on="zotero_item_key", how="left"), f"Publications by {author_name}"
             )
     else:
         st.write("No publication type selected.")
@@ -1859,7 +1859,7 @@ with tab1:
                                     filtered_df["zotero_item_key"] = filtered_df["Zotero link"].str.replace(
                                         "https://www.zotero.org/groups/intelarchive_intelligence_studies_database/items/","")
                                     df_zot = read_data_csv("zotero_citation_format.csv")
-                                    display_bibliographies(pd.merge(filtered_df, df_zot, on="zotero_item_key", how="left"))
+                                    display_bibliographies(pd.merge(filtered_df, df_zot, on="zotero_item_key", how="left"), f"Search: {search_term}")
                         else:
                             c_metric.metric(label="Number of items found", value=0)
                             st.write("No articles found with the given keyword/phrase.")
@@ -2219,12 +2219,12 @@ with tab1:
                                 tdf["zotero_item_key"] = tdf["Zotero link"].str.replace(
                                     "https://www.zotero.org/groups/intelarchive_intelligence_studies_database/items/","")
                                 df_zot = read_data_csv("zotero_citation_format.csv")
-                                display_bibliographies(pd.merge(tdf, df_zot, on="zotero_item_key", how="left"))
+                                display_bibliographies(pd.merge(tdf, df_zot, on="zotero_item_key", how="left"), f"Publication type: {selected_type}")
 
                 type_selection()
 
             # ================================================================
-            # 4 – JOURNAL SEARCH
+            # 4 – f"Publications in {', '.join(journals)}" SEARCH
             # ================================================================
             elif search_option == 4:
                 st.subheader("Search journal", anchor=False, divider="blue")
@@ -2368,7 +2368,7 @@ with tab1:
                                 jdf["zotero_item_key"] = jdf["Zotero link"].str.replace(
                                     "https://www.zotero.org/groups/intelarchive_intelligence_studies_database/items/","")
                                 df_zot = read_data_csv("zotero_citation_format.csv")
-                                display_bibliographies(pd.merge(jdf, df_zot, on="zotero_item_key", how="left"))
+                                display_bibliographies(pd.merge(jdf, df_zot, on="zotero_item_key", how="left"), f"Publications in {', '.join(journals)}")
 
                 search_journal()
 
@@ -2496,7 +2496,7 @@ with tab1:
                                 df_all["zotero_item_key"] = df_all["Zotero link"].str.replace(
                                     "https://www.zotero.org/groups/intelarchive_intelligence_studies_database/items/","")
                                 df_zot = read_data_csv("zotero_citation_format.csv")
-                                display_bibliographies(pd.merge(df_all, df_zot, on="zotero_item_key", how="left"))
+                                display_bibliographies(pd.merge(df_all, df_zot, on="zotero_item_key", how="left"), f"Publications, {label_str}")
 
                 search_pub_year()
 
@@ -2625,7 +2625,7 @@ with tab1:
                                 df_cited["zotero_item_key"] = df_cited["Zotero link"].str.replace(
                                     "https://www.zotero.org/groups/intelarchive_intelligence_studies_database/items/","")
                                 df_zot = read_data_csv("zotero_citation_format.csv")
-                                display_bibliographies(pd.merge(df_cited, df_zot, on="zotero_item_key", how="left"))
+                                display_bibliographies(pd.merge(df_cited, df_zot, on="zotero_item_key", how="left"), "Cited items")
 
                 search_cited_papers()
 

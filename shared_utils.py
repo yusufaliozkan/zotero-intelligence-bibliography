@@ -10,6 +10,8 @@ from datetime import date
 
 import numpy as np
 import pandas as pd
+
+from bibliography_pdf import pdf_button
 import nltk
 import streamlit as st
 
@@ -427,9 +429,12 @@ def render_report_charts(
 # Shared bibliography display
 # ---------------------------------------------------------------------------
 
-def display_bibliographies(df: pd.DataFrame):
+def display_bibliographies(df: pd.DataFrame, title: Optional[str] = None):
+    """Formatted references. With a title, they can also be downloaded as a PDF."""
     df = df.copy()
     df["bibliography"] = df["bibliography"].fillna("").astype(str)
+    if title:
+        pdf_button(df, title, f"pdf_{title}")
     html = "<p><p>".join(df["bibliography"].tolist())
     st.markdown(html, unsafe_allow_html=True)
 
