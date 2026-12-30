@@ -455,7 +455,7 @@ def render_collection_profile(collection_key, df_dedup, df_duplicated):
         if on_report:
             st.info(f"Report for {display_name}")
             with dl_slot:
-                download_menu(df_col, display_name, "dl_profile")
+                download_menu(df_col, display_name, "dl_profile", link)
             render_report_charts(df_col, display_name, name_replacements)
         else:
             sort_by = st.radio(
@@ -473,7 +473,7 @@ def render_collection_profile(collection_key, df_dedup, df_duplicated):
                 df_col = df_col.sort_values("Date added", ascending=False).reset_index(drop=True)
 
             with dl_slot:
-                download_menu(df_col, display_name, "dl_profile")
+                download_menu(df_col, display_name, "dl_profile", link)
 
             if view == "Basic list":
                 with st.expander("**Basic list view**", expanded=True):
@@ -799,7 +799,7 @@ def render_author_profile(author_name, df_dedup, df_duplicated, df_authors):
     if on and len(adf):
         st.info(f"Report for {author_name}")
         with dl_slot:
-            download_menu(adf, f"Publications by {author_name}", "dl_author")
+            download_menu(adf, f"Publications by {author_name}", "dl_author", f"{BASE_URL}/?author_profile={slug}")
         render_report_charts(
             adf, author_name, name_replacements,
             show_themes=True, themes_df=fdc,
@@ -807,7 +807,7 @@ def render_author_profile(author_name, df_dedup, df_duplicated, df_authors):
     elif not on:
         adf = sort_radio(adf, key="ap_sort")
         with dl_slot:
-            download_menu(adf, f"Publications by {author_name}", "dl_author")
+            download_menu(adf, f"Publications by {author_name}", "dl_author", f"{BASE_URL}/?author_profile={slug}")
         if view == "Basic list":
             for i, row in adf.iterrows():
                 st.write(
@@ -1236,7 +1236,7 @@ def render_smart_search():
     if rare_words:
         summary += " Extra weight given to: " + ", ".join(f"*{w.capitalize()}*" for w in rare_words) + "."
     st.write(summary)
-    download_menu(results, f"Smart search: {query.strip()}", "dl_smart")
+    download_menu(results, f"Smart search: {query.strip()}", "dl_smart", f"{BASE_URL}/?" + urlencode({"mode": "smart", "smart_query": query.strip()}))
     for i, (_, row) in enumerate(results.iterrows(), 1):
         st.markdown(f"{i}) {format_entry(row, include_citation=True, reviews_map=reviews_map, base_url=BASE_URL)}",
                     unsafe_allow_html=True)
@@ -1443,6 +1443,8 @@ with tab1:
                 default_pill = 4
             elif qp.get("year_from") or qp.get("year_to"):
                 default_pill = 5
+            elif qp.get("cited"):
+                default_pill = 6
             elif qp.get("query") or qp.get("mode") == "smart":
                 default_pill = 0
             else:
@@ -1464,7 +1466,7 @@ with tab1:
             # ================================================================
             if search_option == 0:
                 # Clear any non-keyword params when switching to keyword search
-                non_keyword_params = {"author", "collection", "type", "journal", "year_from", "year_to"}
+                non_keyword_params = {"author", "collection", "type", "journal", "year_from", "year_to", "cited"}
                 if any(k in st.query_params for k in non_keyword_params):
                     clear_search_link()
                 # Clear stale session state
@@ -1814,13 +1816,13 @@ with tab1:
                             if on:
                                 st.info(f"Dashboard for: {search_term}")
                                 with c_dl:
-                                    download_menu(filtered_df, f"Search: {search_term}", "dl_search")
+                                    download_menu(filtered_df, f"Search: {search_term}", "dl_search", f"{BASE_URL}/?" + urlencode(keyword_params(), doseq=True))
                                 render_report_charts(filtered_df, search_term, name_replacements,
                                                     show_themes=True, themes_df=fdc)
                             else:
                                 filtered_df = sort_radio(filtered_df, key="kw_sort")
                                 with c_dl:
-                                    download_menu(filtered_df, f"Search: {search_term}", "dl_search")
+                                    download_menu(filtered_df, f"Search: {search_term}", "dl_search", f"{BASE_URL}/?" + urlencode(keyword_params(), doseq=True))
                                 if view == "Basic list":
                                     articles = [format_entry(row, include_citation=True, reviews_map=reviews_map, base_url=BASE_URL) for _, row in filtered_df.iterrows()]
                                     abstracts = [row["Abstract"] if pd.notnull(row["Abstract"]) else "N/A" for _, row in filtered_df.iterrows()]
@@ -2170,13 +2172,13 @@ with tab1:
                         if on and len(tdf):
                             st.info(f"Report for {selected_type}")
                             with c_dl:
-                                download_menu(tdf, f"Publication type: {selected_type}", "dl_type")
+                                download_menu(tdf, f"Publication type: {selected_type}", "dl_type", f"{BASE_URL}/?" + urlencode({"type": selected_type}))
                             render_report_charts(tdf, selected_type, name_replacements,
                                                     show_themes=True, themes_df=fdc)
                         else:
                             tdf = sort_radio(tdf, key="type_sort")
                             with c_dl:
-                                download_menu(tdf, f"Publication type: {selected_type}", "dl_type")
+                                download_menu(tdf, f"Publication type: {selected_type}", "dl_type", f"{BASE_URL}/?" + urlencode({"type": selected_type}))
                             if len(tdf) > 20 and st.checkbox("Show only first 20 items (untick to see all)", value=True):
                                 tdf = tdf.head(20)
                             if view == "Basic list":
@@ -2287,7 +2289,7 @@ with tab1:
                         if on and len(jdf):
                             st.info(f"Report for {journals}")
                             with c_dl:
-                                download_menu(jdf, f"Publications in {', '.join(journals)}", "dl_journal")
+                                download_menu(jdf, f"Publications in {', '.join(journals)}", "dl_journal", f"{BASE_URL}/?journal={journal_to_guid(journals[0])}" if len(journals) == 1 else None)
                             non_nan_id = jdf["ID"].count()
                             if non_nan_id != 0:
                                 citation_count = jdf["Citation"].sum()
@@ -2317,7 +2319,7 @@ with tab1:
                         else:
                             jdf = sort_radio(jdf, key="journal_sort")
                             with c_dl:
-                                download_menu(jdf, f"Publications in {', '.join(journals)}", "dl_journal")
+                                download_menu(jdf, f"Publications in {', '.join(journals)}", "dl_journal", f"{BASE_URL}/?journal={journal_to_guid(journals[0])}" if len(journals) == 1 else None)
                             if len(jdf) > 20 and st.checkbox("Show only first 20 items (untick to see all)", value=True):
                                 jdf = jdf.head(20)
                             if view == "Basic list":
@@ -2430,13 +2432,13 @@ with tab1:
                         if on and len(df_all):
                             st.info(f"Report for {label_str}")
                             with c_dl:
-                                download_menu(df_all, f"Publications, {label_str}", "dl_year")
+                                download_menu(df_all, f"Publications, {label_str}", "dl_year", f"{BASE_URL}/?year_from={years[0]}&year_to={years[1]}")
                             render_report_charts(df_all, label_str, name_replacements,
                                                     show_themes=True, themes_df=fdc)
                         else:
                             df_all = sort_radio(df_all, key="year_sort")
                             with c_dl:
-                                download_menu(df_all, f"Publications, {label_str}", "dl_year")
+                                download_menu(df_all, f"Publications, {label_str}", "dl_year", f"{BASE_URL}/?year_from={years[0]}&year_to={years[1]}")
                             if len(df_all) > 20 and st.checkbox("Show only first 20 items (untick to see all)", value=True, key="all_items"):
                                 df_all = df_all.head(20)
                             if view == "Basic list":
@@ -2461,7 +2463,7 @@ with tab1:
             # 6 – CITED PAPERS
             # ================================================================
             elif search_option == 6:
-                clear_search_link()
+                set_search_link({"cited": "1"})
                 st.subheader("Cited items in the library", anchor=False, divider="blue")
 
                 @st.fragment
@@ -2529,7 +2531,7 @@ with tab1:
                         if on and len(df_cited):
                             st.markdown("#### Report for cited items in the library")
                             with c_dl:
-                                download_menu(df_cited, "Cited items", "dl_cited")
+                                download_menu(df_cited, "Cited items", "dl_cited", f"{BASE_URL}/?cited=1")
                             non_nan_c       = df_cited.dropna(subset=["Citation_list"])
                             citation_mean   = non_nan_c["Citation"].mean()
                             citation_median = non_nan_c["Citation"].median()
@@ -2559,7 +2561,7 @@ with tab1:
                         else:
                             df_cited = sort_radio(df_cited, key="cited_sort")
                             with c_dl:
-                                download_menu(df_cited, "Cited items", "dl_cited")
+                                download_menu(df_cited, "Cited items", "dl_cited", f"{BASE_URL}/?cited=1")
                             if len(df_cited) > 20 and st.checkbox("Show only first 20 items (untick to see all)", value=True, key="all_items"):
                                 df_cited = df_cited.head(20)
                             if view == "Basic list":

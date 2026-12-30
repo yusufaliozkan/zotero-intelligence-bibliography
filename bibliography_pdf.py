@@ -151,8 +151,9 @@ def file_name(title):
     return f"intelarchive-{slug or 'bibliography'}-{datetime.date.today().isoformat()}.pdf"
 
 
-def build_pdf(references, title):
-    """The PDF as bytes. references: the HTML of each entry, in the order to print."""
+def build_pdf(references, title, link=None):
+    """The PDF as bytes. references: the HTML of each entry, in the order to print.
+    link: the address of this list in the app."""
     entries, missing = [], 0
     for ref in references:
         pieces = pieces_of(ref) if isinstance(ref, str) else []
@@ -189,6 +190,13 @@ def build_pdf(references, title):
     if more:
         pdf.multi_cell(pdf.epw - 40, 5, f"Only the first {MOST:,} are included ({more:,} more). "
                        "Narrow the search to get the rest.", align="L", new_x="LMARGIN", new_y="NEXT")
+    if link:
+        pdf.set_right_margin(MARGIN + 40)                        # stay clear of the logo
+        pdf.set_text_color(5, 99, 193)
+        pdf.write(5, link, link=link)                            # long search links wrap
+        pdf.ln(5)
+        pdf.set_right_margin(MARGIN)
+    pdf.set_text_color(0, 0, 0)
     pdf.set_y(max(pdf.get_y() + 6, 36))
 
     for pieces in entries:

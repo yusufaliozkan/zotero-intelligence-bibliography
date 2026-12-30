@@ -1,5 +1,6 @@
 """The row of controls above a list of results, and its Download menu (CSV or PDF)."""
 import datetime
+import re
 from pathlib import Path
 
 import pandas as pd
@@ -41,14 +42,16 @@ def references(df) -> list:
     return [lookup.get(str(link).rstrip("/").split("/")[-1]) for link in df["Zotero link"]]
 
 
-def download_menu(df, title, key):
-    """A "Download" button that opens the CSV and PDF choices. Files are only made on click."""
+def download_menu(df, title, key, link=None):
+    """A "Download" button that opens the CSV and PDF choices. Files are only made on click.
+    link: the address of this list in the app, printed at the top of the PDF."""
+    title = re.sub(r"^\d+(\.\d+)*\s+", "", title)      # Zotero's numbering, e.g. '03 '
     with st.popover("Download", icon=":material/download:", disabled=df.empty):
         data = df.copy()
         st.download_button("CSV (spreadsheet)", data=lambda: as_csv(data),
                            file_name=file_name(title).replace(".pdf", ".csv"), mime="text/csv",
                            key=f"{key}_csv", on_click="ignore", icon=":material/table:")
-        st.download_button("PDF (bibliography)", data=lambda: build_pdf(references(data), title),
+        st.download_button("PDF (bibliography)", data=lambda: build_pdf(references(data), title, link),
                            file_name=file_name(title), mime="application/pdf",
                            key=f"{key}_pdf", on_click="ignore", icon=":material/picture_as_pdf:")
         if len(data) > MOST:

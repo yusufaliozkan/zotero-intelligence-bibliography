@@ -2,6 +2,7 @@ from pyzotero import zotero
 import pandas as pd
 from shared_utils import read_data_csv, parse_date_column
 import streamlit as st
+from urllib.parse import urlencode
 from downloads import download_menu, in_order, toolbar
 # from IPython.display import HTML
 import streamlit.components.v1 as components
@@ -327,7 +328,7 @@ with st.spinner('Retrieving data & updating dashboard...'):
                     display2 = container_abstract.checkbox('Display abstracts', key='type_count2')
 
                     with container_download:
-                        download_menu(in_order(df_collections, sort_by), 'All countries', 'dl_country')
+                        download_menu(in_order(df_collections, sort_by), 'All countries', 'dl_country', "https://intelligence.streamlit.app/Global_intelligence?" + urlencode({"country": selected_country}))
 
                     if view == 'Basic list':
                         render_item_list(df_collections, sort_by, display2, reviews_map, 'all_countries')
@@ -439,7 +440,7 @@ with st.spinner('Retrieving data & updating dashboard...'):
 
                         
                     with container_download:
-                        download_menu(in_order(df_countries, sort_by), selected_country, 'dl_country')
+                        download_menu(in_order(df_countries, sort_by), selected_country, 'dl_country', "https://intelligence.streamlit.app/Global_intelligence?" + urlencode({"country": selected_country}))
 
                     if view == 'Basic list':
                         render_item_list(df_countries, sort_by, display2, reviews_map, f'country_{selected_country}')

@@ -227,7 +227,7 @@ with st.spinner('Retrieving data & updating dashboard...'):
                 df_collections = df_collections.reset_index()
 
             with dl_slot:
-                download_menu(df_collections, collection_name, 'dl_collection')
+                download_menu(df_collections, collection_name, 'dl_collection', f"https://intelligence.streamlit.app/Intelligence_oversight_and_ethics?collection_id={collection_link.rstrip('/').split('/')[-1]}")
 
             if view == 'Basic list':
                 render_item_list(df_collections, sort_by, display2, reviews_map, f'collection_{collection_name}')
