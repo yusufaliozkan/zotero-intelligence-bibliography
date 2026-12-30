@@ -79,8 +79,8 @@ export default function ({ data, parentElement }) {
 )
 
 
-def clipboard_content(refs) -> dict:
-    """The references as formatted HTML and as plain text."""
+def clipboard_content(refs, link=None) -> dict:
+    """The references as formatted HTML and as plain text, headed by where they came from."""
     rich, plain = [], []
     for ref in refs:
         if not isinstance(ref, str):
@@ -88,11 +88,16 @@ def clipboard_content(refs) -> dict:
         inner = re.sub(r"</?div[^>]*>", "", ref).strip()
         rich.append(f'<p style="margin-left:36pt;text-indent:-36pt">{inner}</p>')
         plain.append(" ".join(html.unescape(re.sub(r"<[^>]+>", "", inner)).split()))
-    return {"html": '<meta charset="utf-8">' + "".join(rich), "text": "\n\n".join(plain), "count": len(rich)}
+    count = len(rich)
+    if link and count:
+        address = html.escape(link)
+        rich.insert(0, f'<p>Results from IntelArchive: <a href="{address}">{address}</a></p>')
+        plain.insert(0, f"Results from IntelArchive: {link}")
+    return {"html": '<meta charset="utf-8">' + "".join(rich), "text": "\n\n".join(plain), "count": count}
 
 
-def copy_button(df, key):
-    content = clipboard_content(references(df.head(MOST_COPIED)))
+def copy_button(df, key, link=None):
+    content = clipboard_content(references(df.head(MOST_COPIED)), link)
     if not content["count"]:
         return
     label = f"Copy first {MOST_COPIED}" if len(df) > MOST_COPIED else "Copy references"
@@ -113,7 +118,7 @@ def references(df) -> list:
 
 def download_menu(df, title, key, link=None):
     """A "Download" button (CSV or PDF, only made on click) and a "Copy references" button.
-    link: the address of this list in the app, printed at the top of the PDF."""
+    link: the address of this list in the app, added to the PDF and the copied references."""
     title = re.sub(r"^\d+(\.\d+)*\s+", "", title)      # Zotero's numbering, e.g. '03 '
     with st.container(horizontal=True, width="content", vertical_alignment="center"):
         with st.popover("Download", icon=":material/download:", disabled=df.empty):
@@ -126,4 +131,4 @@ def download_menu(df, title, key, link=None):
                                key=f"{key}_pdf", on_click="ignore", icon=":material/picture_as_pdf:")
             if len(data) > MOST:
                 st.caption(f"The PDF holds the first {MOST:,} of {len(data):,} references. The CSV holds all of them.")
-        copy_button(df, key)
+        copy_button(df, key, link)
