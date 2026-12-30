@@ -1,6 +1,7 @@
 from pyzotero import zotero
 import pandas as pd
 import streamlit as st
+from downloads import download_menu, in_order, toolbar
 from dashboard_pdf import dashboard_pdf, file_name as pdf_name
 from shared_utils import _generate_wordcloud_image
 import numpy as np
@@ -346,7 +347,7 @@ def render_collection_profile(collection_key, df_dedup, df_duplicated):
         df_col = df_col[contains_text(df_col["Title"], name)]
 
     # ── Metrics row ───────────────────────────────────────────────────────────
-    col1, col2, col3 = st.columns([1, 2, 4])
+    col1, col2, col3, dl_slot = toolbar(3)
     with col1:
         container_metric = st.container()
     with col2:
@@ -381,19 +382,6 @@ def render_collection_profile(collection_key, df_dedup, df_duplicated):
                 key="col_profile_types",
             )
             df_col = df_col[df_col["Publication type"].isin(types)].reset_index(drop=True)
-
-            csv = convert_df_to_csv(
-                df_col[["Publication type", "Title", "FirstName2", "Abstract",
-                         "Date published", "Publisher", "Journal",
-                         "Link to publication", "Zotero link"]]
-                .assign(Abstract=lambda d: d["Abstract"].str.replace("\n", " "))
-                .reset_index(drop=True)
-            )
-            st.download_button(
-                "⬇ Download collection", csv,
-                f"{display_name}_{datetime.date.today().isoformat()}.csv",
-                mime="text/csv", key="dl-col-profile", icon=":material/download:",
-            )
 
     # ── Compute metrics ───────────────────────────────────────────────────────
     num_items = len(df_col)
@@ -466,6 +454,8 @@ def render_collection_profile(collection_key, df_dedup, df_duplicated):
     with tab1:
         if on_report:
             st.info(f"Report for {display_name}")
+            with dl_slot:
+                download_menu(df_col, display_name, "dl_profile")
             render_report_charts(df_col, display_name, name_replacements)
         else:
             sort_by = st.radio(
@@ -481,6 +471,9 @@ def render_collection_profile(collection_key, df_dedup, df_duplicated):
                 df_col = df_col.sort_values("Citation", ascending=False).reset_index(drop=True)
             else:
                 df_col = df_col.sort_values("Date added", ascending=False).reset_index(drop=True)
+
+            with dl_slot:
+                download_menu(df_col, display_name, "dl_profile")
 
             if view == "Basic list":
                 with st.expander("**Basic list view**", expanded=True):
@@ -522,7 +515,7 @@ def render_collection_profile(collection_key, df_dedup, df_duplicated):
                     df_zot = read_data_csv("zotero_citation_format.csv")
                     df_zot.drop(columns=["Unnamed: 0"], errors="ignore", inplace=True)
                     df_col = pd.merge(df_col, df_zot, on="zotero_item_key", how="left")
-                    display_bibliographies(df_col, display_name)
+                    display_bibliographies(df_col)
 
     with tab2:
         st.header("Dashboard")
@@ -701,7 +694,7 @@ def render_author_profile(author_name, df_dedup, df_duplicated, df_authors):
     fdc["Collection_Name"] = fdc["Collection_Name"].apply(remove_numbers)
 
     # ── Three-column metrics row ─────────────────────────────────────────────
-    ca1, ca2, ca3, ca4 = st.columns(4)
+    ca1, ca2, ca3, ca4, ca_filters, dl_slot = toolbar(5)
 
     with ca1:
         c_m = st.container()
@@ -781,7 +774,9 @@ def render_author_profile(author_name, df_dedup, df_duplicated, df_authors):
         st.caption(f"🔗 Shareable link: [{link}]({link})")
 
     # ── Filters + download each in their own column ──────────────────────────
-    col_types, col_view = st.columns([3,2])
+    with ca_filters:
+        filters = st.popover("Filters and more")
+    col_types, col_view = filters.container(), filters.container()
 
     with col_types:
         types = st.multiselect(
@@ -800,26 +795,19 @@ def render_author_profile(author_name, df_dedup, df_duplicated, df_authors):
         )
 
 
-    csv = convert_df_to_csv(
-        adf[["Publication type", "Title", "Abstract", "Date published",
-                "Publisher", "Journal", "Link to publication", "Zotero link", "Citation"]]
-        .assign(Abstract=lambda d: d["Abstract"].str.replace("\n", " "))
-    )
-    st.download_button(
-        "⬇ Download publications", csv,
-        f"{author_name}_{datetime.date.today().isoformat()}.csv",
-        mime="text/csv", key="dl-ap",
-    )
-
     # ── Report or publications list ──────────────────────────────────────────
     if on and len(adf):
         st.info(f"Report for {author_name}")
+        with dl_slot:
+            download_menu(adf, f"Publications by {author_name}", "dl_author")
         render_report_charts(
             adf, author_name, name_replacements,
             show_themes=True, themes_df=fdc,
         )
     elif not on:
         adf = sort_radio(adf, key="ap_sort")
+        with dl_slot:
+            download_menu(adf, f"Publications by {author_name}", "dl_author")
         if view == "Basic list":
             for i, row in adf.iterrows():
                 st.write(
@@ -842,7 +830,7 @@ def render_author_profile(author_name, df_dedup, df_duplicated, df_authors):
             )
             df_zot = read_data_csv("zotero_citation_format.csv")
             display_bibliographies(
-                pd.merge(adf, df_zot, on="zotero_item_key", how="left"), f"Publications by {author_name}"
+                pd.merge(adf, df_zot, on="zotero_item_key", how="left")
             )
     else:
         st.write("No publication type selected.")
@@ -1248,6 +1236,7 @@ def render_smart_search():
     if rare_words:
         summary += " Extra weight given to: " + ", ".join(f"*{w.capitalize()}*" for w in rare_words) + "."
     st.write(summary)
+    download_menu(results, f"Smart search: {query.strip()}", "dl_smart")
     for i, (_, row) in enumerate(results.iterrows(), 1):
         st.markdown(f"{i}) {format_entry(row, include_citation=True, reviews_map=reviews_map, base_url=BASE_URL)}",
                     unsafe_allow_html=True)
@@ -1688,7 +1677,7 @@ with tab1:
                                           icon=":material/restart_alt:",
                                           help="Clear the search words and all filters, and start a new search")
 
-                        cs1, cs2, cs3, cs4 = st.columns(4)
+                        cs1, cs2, cs3, cs4, c_dl = toolbar(4)
                         with cs1:
                             c_metric = st.container()
                         with cs2:
@@ -1713,8 +1702,7 @@ with tab1:
                                 for i, row in fdc.iterrows():
                                     st.caption(f"{i+1}) [{row['Collection_Name']}]({row['Collection_Link']}) {row['Number_of_Items']} items")
                         with cs4:
-                            with st.popover("Sort and view"):
-                                c_dl         = st.container()
+                            with st.popover("Filters and more"):
                                 display_abstracts = st.checkbox("Display abstracts")
                                 view         = st.radio("View as:", ("Basic list","Table","Bibliography"), horizontal=True)
 
@@ -1802,17 +1790,6 @@ with tab1:
                                 container_author_pub_ratio=c_auth_rat,
                                 container_publication_ratio=c_collab,
                             )
-                            csv = convert_df_to_csv(
-                                filtered_df[["Publication type","Title","Abstract","Date published",
-                                            "Publisher","Journal","Link to publication","Zotero link","Citation"]]
-                                .assign(Abstract=lambda d: d["Abstract"].str.replace("\n"," "))
-                                .reset_index(drop=True)
-                            )
-                            c_dl.download_button(
-                                "Download search", csv,
-                                f"search-result-{datetime.date.today().isoformat()}.csv",
-                                mime="text/csv", key="dl-kw", icon=":material/download:",
-                            )
                             if "report_keyword" not in st.session_state:
                                 st.session_state["report_keyword"] = st.query_params.get("report", "0") == "1"
 
@@ -1836,10 +1813,14 @@ with tab1:
 
                             if on:
                                 st.info(f"Dashboard for: {search_term}")
+                                with c_dl:
+                                    download_menu(filtered_df, f"Search: {search_term}", "dl_search")
                                 render_report_charts(filtered_df, search_term, name_replacements,
                                                     show_themes=True, themes_df=fdc)
                             else:
                                 filtered_df = sort_radio(filtered_df, key="kw_sort")
+                                with c_dl:
+                                    download_menu(filtered_df, f"Search: {search_term}", "dl_search")
                                 if view == "Basic list":
                                     articles = [format_entry(row, include_citation=True, reviews_map=reviews_map, base_url=BASE_URL) for _, row in filtered_df.iterrows()]
                                     abstracts = [row["Abstract"] if pd.notnull(row["Abstract"]) else "N/A" for _, row in filtered_df.iterrows()]
@@ -1859,7 +1840,7 @@ with tab1:
                                     filtered_df["zotero_item_key"] = filtered_df["Zotero link"].str.replace(
                                         "https://www.zotero.org/groups/intelarchive_intelligence_studies_database/items/","")
                                     df_zot = read_data_csv("zotero_citation_format.csv")
-                                    display_bibliographies(pd.merge(filtered_df, df_zot, on="zotero_item_key", how="left"), f"Search: {search_term}")
+                                    display_bibliographies(pd.merge(filtered_df, df_zot, on="zotero_item_key", how="left"))
                         else:
                             c_metric.metric(label="Number of items found", value=0)
                             st.write("No articles found with the given keyword/phrase.")
@@ -2145,7 +2126,7 @@ with tab1:
                         if selected_type == "Thesis":
                             st.warning("Links to PhD theses may not work due to the [British Library cyber incident](https://www.bl.uk/cyber-incident/).")
 
-                        ct1, ct2, ct3, ct4 = st.columns(4)
+                        ct1, ct2, ct3, ct4, c_dl = toolbar(4)
                         with ct1: c_m = st.container()
                         with ct2:
                             with st.popover("More metrics"):
@@ -2167,7 +2148,6 @@ with tab1:
                                     st.caption(f"{i+1}) [{row['Collection_Name']}]({row['Collection_Link']}) {row['Number_of_Items']} items")
                         with ct4:
                             with st.popover("Filters and more"):
-                                c_dl = st.container()
                                 if selected_type == "Thesis":
                                     thesis_types = [""] + list(tdf["Thesis_type"].unique())
                                     sel_thesis   = st.selectbox("Select a thesis type", thesis_types)
@@ -2185,25 +2165,18 @@ with tab1:
                                         container_author_pub_ratio=c_auth_rat,
                                         container_publication_ratio=c_collab)
 
-                        csv = convert_df_to_csv(
-                            tdf[["Publication type","Title","Abstract","Date published",
-                                    "Publisher","Journal","Link to publication","Zotero link","Citation"]]
-                            .assign(Abstract=lambda d: d["Abstract"].str.replace("\n"," "))
-                            .reset_index(drop=True)
-                        )
-                        c_dl.download_button(
-                            "Download", csv,
-                            f"{selected_type}_{datetime.date.today().isoformat()}.csv",
-                            mime="text/csv", key="dl-type", icon=":material/download:",
-                        )
 
                         on = st.toggle(":material/monitoring: Generate report")
                         if on and len(tdf):
                             st.info(f"Report for {selected_type}")
+                            with c_dl:
+                                download_menu(tdf, f"Publication type: {selected_type}", "dl_type")
                             render_report_charts(tdf, selected_type, name_replacements,
                                                     show_themes=True, themes_df=fdc)
                         else:
                             tdf = sort_radio(tdf, key="type_sort")
+                            with c_dl:
+                                download_menu(tdf, f"Publication type: {selected_type}", "dl_type")
                             if len(tdf) > 20 and st.checkbox("Show only first 20 items (untick to see all)", value=True):
                                 tdf = tdf.head(20)
                             if view == "Basic list":
@@ -2219,12 +2192,12 @@ with tab1:
                                 tdf["zotero_item_key"] = tdf["Zotero link"].str.replace(
                                     "https://www.zotero.org/groups/intelarchive_intelligence_studies_database/items/","")
                                 df_zot = read_data_csv("zotero_citation_format.csv")
-                                display_bibliographies(pd.merge(tdf, df_zot, on="zotero_item_key", how="left"), f"Publication type: {selected_type}")
+                                display_bibliographies(pd.merge(tdf, df_zot, on="zotero_item_key", how="left"))
 
                 type_selection()
 
             # ================================================================
-            # 4 – f"Publications in {', '.join(journals)}" SEARCH
+            # 4 – JOURNAL SEARCH
             # ================================================================
             elif search_option == 4:
                 st.subheader("Search journal", anchor=False, divider="blue")
@@ -2274,7 +2247,7 @@ with tab1:
                         else:
                             st.markdown("#### Selected Journals: " + ", ".join(journals))
 
-                        cj1, cj2, cj3, cj4 = st.columns(4)
+                        cj1, cj2, cj3, cj4, c_dl = toolbar(4)
                         with cj1: c_m = st.container()
                         with cj2:
                             with st.popover("More metrics"):
@@ -2298,7 +2271,6 @@ with tab1:
                                     st.caption(f"{i+1}) [{row['Collection_Name']}]({row['Collection_Link']}) {row['Number_of_Items']} items")
                         with cj4:
                             with st.popover("Filters and more"):
-                                c_dl = st.container()
                                 view = st.radio("View as:", ("Basic list","Table","Bibliography"), horizontal=True)
 
                         render_metrics(jdf, container_metric=c_m, container_citation=c_cit,
@@ -2310,21 +2282,12 @@ with tab1:
                         if len(journals) > 1:
                             c_jcit_df.dataframe(jdf.groupby("Journal")["Citation"].sum())
 
-                        csv = convert_df_to_csv(
-                            jdf[["Publication type","Title","Abstract","Date published",
-                                    "Publisher","Journal","Link to publication","Zotero link","Citation"]]
-                            .assign(Abstract=lambda d: d["Abstract"].str.replace("\n"," "))
-                            .reset_index(drop=True)
-                        )
-                        c_dl.download_button(
-                            "Download", csv,
-                            f"selected_journal_{datetime.date.today().isoformat()}.csv",
-                            mime="text/csv", key="dl-journal", icon=":material/download:",
-                        )
 
                         on = st.toggle(":material/monitoring: Generate report")
                         if on and len(jdf):
                             st.info(f"Report for {journals}")
+                            with c_dl:
+                                download_menu(jdf, f"Publications in {', '.join(journals)}", "dl_journal")
                             non_nan_id = jdf["ID"].count()
                             if non_nan_id != 0:
                                 citation_count = jdf["Citation"].sum()
@@ -2353,6 +2316,8 @@ with tab1:
                                                         title="Citations per Journal"), use_container_width=True)
                         else:
                             jdf = sort_radio(jdf, key="journal_sort")
+                            with c_dl:
+                                download_menu(jdf, f"Publications in {', '.join(journals)}", "dl_journal")
                             if len(jdf) > 20 and st.checkbox("Show only first 20 items (untick to see all)", value=True):
                                 jdf = jdf.head(20)
                             if view == "Basic list":
@@ -2368,7 +2333,7 @@ with tab1:
                                 jdf["zotero_item_key"] = jdf["Zotero link"].str.replace(
                                     "https://www.zotero.org/groups/intelarchive_intelligence_studies_database/items/","")
                                 df_zot = read_data_csv("zotero_citation_format.csv")
-                                display_bibliographies(pd.merge(jdf, df_zot, on="zotero_item_key", how="left"), f"Publications in {', '.join(journals)}")
+                                display_bibliographies(pd.merge(jdf, df_zot, on="zotero_item_key", how="left"))
 
                 search_journal()
 
@@ -2407,7 +2372,7 @@ with tab1:
                         st.caption(f"🔗 Shareable link: [{link}]({link})")
                         df_all = df_all[(df_all["Date year"] >= years[0]) & (df_all["Date year"] <= years[1])]
 
-                        cy1, cy2, cy3, cy4 = st.columns(4)
+                        cy1, cy2, cy3, cy4, c_dl = toolbar(4)
                         with cy1: c_m = st.container()
                         with cy2:
                             with st.popover("More metrics"):
@@ -2429,7 +2394,6 @@ with tab1:
                                 if sel_types:
                                     df_all = df_all[df_all["Publication type"].isin(sel_types)]
                                 df_all = df_all.reset_index(drop=True)
-                                c_dl = st.container()
                                 view = st.radio("View as:", ("Basic list","Table","Bibliography"), horizontal=True)
 
                         render_metrics(df_all, container_metric=c_m, container_citation=c_cit,
@@ -2449,18 +2413,7 @@ with tab1:
                         for i, row in fdc.iterrows():
                             c_themes.caption(f"{i+1}) [{row['Collection_Name']}]({row['Collection_Link']}) {row['Number_of_Items']} items")
 
-                        csv = convert_df_to_csv(
-                            df_all[["Publication type","Title","Abstract","FirstName2",
-                                    "Link to publication","Zotero link","Date published","Citation"]]
-                            .rename(columns={"FirstName2":"Author(s)"})
-                            .assign(Abstract=lambda d: d["Abstract"].str.replace("\n"," "))
-                        )
                         label_str = f"{years[0]}-{years[1]}"
-                        c_dl.download_button(
-                            "Download selected items", csv,
-                            f"intelligence-bibliography-items-between-{label_str}.csv",
-                            mime="text/csv", key="dl-year", icon=":material/download:",
-                        )
 
                         on = st.toggle(":material/monitoring: Generate report", key="year_report")
 
@@ -2476,10 +2429,14 @@ with tab1:
 
                         if on and len(df_all):
                             st.info(f"Report for {label_str}")
+                            with c_dl:
+                                download_menu(df_all, f"Publications, {label_str}", "dl_year")
                             render_report_charts(df_all, label_str, name_replacements,
                                                     show_themes=True, themes_df=fdc)
                         else:
                             df_all = sort_radio(df_all, key="year_sort")
+                            with c_dl:
+                                download_menu(df_all, f"Publications, {label_str}", "dl_year")
                             if len(df_all) > 20 and st.checkbox("Show only first 20 items (untick to see all)", value=True, key="all_items"):
                                 df_all = df_all.head(20)
                             if view == "Basic list":
@@ -2496,7 +2453,7 @@ with tab1:
                                 df_all["zotero_item_key"] = df_all["Zotero link"].str.replace(
                                     "https://www.zotero.org/groups/intelarchive_intelligence_studies_database/items/","")
                                 df_zot = read_data_csv("zotero_citation_format.csv")
-                                display_bibliographies(pd.merge(df_all, df_zot, on="zotero_item_key", how="left"), f"Publications, {label_str}")
+                                display_bibliographies(pd.merge(df_all, df_zot, on="zotero_item_key", how="left"))
 
                 search_pub_year()
 
@@ -2516,7 +2473,7 @@ with tab1:
                         df_cited_for_mean = df_dedup.copy()
                         non_nan_id        = df_dedup["ID"].count()
 
-                        cc1, cc2, cc3 = st.columns(3)
+                        cc1, cc2, cc3, c_dl = toolbar(3)
                         with cc1: c_m = st.container()
                         with cc2:
                             with st.popover("More metrics"):
@@ -2533,7 +2490,6 @@ with tab1:
                                     "Select:", ("All citations","Trends","Citations without outliers"), horizontal=True,
                                 )
                                 c_slider = st.container()
-                                c_dl     = st.container()
                                 view     = st.radio("View as:", ("Basic list","Table","Bibliography"), horizontal=True)
 
                         c_md.markdown(f"#### {citation_type}")
@@ -2568,20 +2524,12 @@ with tab1:
                             outlier_count = int((df_dedup["Citation"] > 1000).sum())
                             st.info(f"**{outlier_count}** items with >1000 citations are excluded.")
 
-                        csv = convert_df_to_csv(
-                            df_cited[["Publication type","Title","Abstract","FirstName2",
-                                        "Link to publication","Zotero link","Date published","Citation"]]
-                            .rename(columns={"FirstName2":"Author(s)"})
-                            .assign(Abstract=lambda d: d["Abstract"].str.replace("\n"," "))
-                        )
-                        c_dl.download_button(
-                            "Download selected items", csv, "cited-items.csv",
-                            mime="text/csv", key="dl-cited", icon=":material/download:",
-                        )
 
                         on = st.toggle(":material/monitoring: Generate report")
                         if on and len(df_cited):
                             st.markdown("#### Report for cited items in the library")
+                            with c_dl:
+                                download_menu(df_cited, "Cited items", "dl_cited")
                             non_nan_c       = df_cited.dropna(subset=["Citation_list"])
                             citation_mean   = non_nan_c["Citation"].mean()
                             citation_median = non_nan_c["Citation"].median()
@@ -2610,6 +2558,8 @@ with tab1:
                             render_report_charts(df_cited, "cited items", name_replacements)
                         else:
                             df_cited = sort_radio(df_cited, key="cited_sort")
+                            with c_dl:
+                                download_menu(df_cited, "Cited items", "dl_cited")
                             if len(df_cited) > 20 and st.checkbox("Show only first 20 items (untick to see all)", value=True, key="all_items"):
                                 df_cited = df_cited.head(20)
                             if view == "Basic list":
@@ -2625,7 +2575,7 @@ with tab1:
                                 df_cited["zotero_item_key"] = df_cited["Zotero link"].str.replace(
                                     "https://www.zotero.org/groups/intelarchive_intelligence_studies_database/items/","")
                                 df_zot = read_data_csv("zotero_citation_format.csv")
-                                display_bibliographies(pd.merge(df_cited, df_zot, on="zotero_item_key", how="left"), "Cited items")
+                                display_bibliographies(pd.merge(df_cited, df_zot, on="zotero_item_key", how="left"))
 
                 search_cited_papers()
 

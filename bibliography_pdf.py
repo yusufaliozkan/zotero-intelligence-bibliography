@@ -197,16 +197,3 @@ def build_pdf(references, title):
         write_entry(pdf, pieces)
     return bytes(pdf.output())
 
-
-def pdf_button(df, title, key):
-    """A download button for the references in df. The PDF is only made when clicked."""
-    import streamlit as st
-
-    if df.empty or "bibliography" not in df:
-        return
-    references = df["bibliography"].tolist()
-    if len(references) > MOST:
-        st.caption(f"The PDF holds the first {MOST:,} of {len(references):,} references.")
-    st.download_button("Download bibliography (PDF)", data=lambda: build_pdf(references, title),
-                       file_name=file_name(title), mime="application/pdf", key=key,
-                       on_click="ignore", icon=":material/picture_as_pdf:")
