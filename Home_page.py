@@ -878,7 +878,8 @@ def get_related_publications(row, top_n=5):
 
 
 # ── Collection profile page ──────────────────────────────────────────────────
-collection_profile_key = st.query_params.get("collection", "")
+# ("collection_preview" is what older shared links use)
+collection_profile_key = st.query_params.get("collection", "") or st.query_params.get("collection_preview", "")
 
 # Only trigger early-exit if it's a known collection key
 # (prevents conflict with search_collection() which also uses ?collection=)
@@ -887,6 +888,7 @@ if collection_profile_key and collection_profile_key in COLLECTION_KEY_MAP:
 
     if st.button("← Back to search"):
         st.query_params.clear()
+        st.session_state["search_pills"] = 2      # back to "Search collection"
         st.rerun()
 
     render_collection_profile(
@@ -1435,9 +1437,7 @@ with tab1:
             }
             qp = st.query_params
 
-            if qp.get("collection_preview"):
-                default_pill = 2
-            elif qp.get("type"):
+            if qp.get("type"):
                 default_pill = 3
             elif qp.get("journal"):
                 default_pill = 4
@@ -1906,7 +1906,6 @@ with tab1:
 
                 @st.fragment
                 def search_collection():
-                    reviews_map  = load_reviews_map()
                     df_csv_col   = df_duplicated.copy()
                     df_csv_col["Collection_Name"] = df_csv_col["Collection_Name"].apply(remove_numbers)
                     excluded     = {"KCL intelligence","Events","Journals",""}
@@ -1914,94 +1913,21 @@ with tab1:
                     sorted_cols  = [c for c in col_counts.index if c not in excluded]
                     options      = [""] + [f"{c} [{col_counts[c]} items]" for c in sorted_cols]
 
-                    key_to_option = {}
-                    for c in sorted_cols:
-                        # Find the collection key for this collection name
-                        match = df_csv_col[df_csv_col["Collection_Name"] == c]["Collection_Key"].iloc[0] if len(df_csv_col[df_csv_col["Collection_Name"] == c]) > 0 else None
-                        if match:
-                            key_to_option[match] = f"{c} [{col_counts[c]} items]"
-
-                    if "collection_selectbox" not in st.session_state:
-                        default_key = st.query_params.get("collection_preview", "")
-                        default_col_index = 0
-                        if default_key and default_key in key_to_option:
-                            target_option = key_to_option[default_key]
-                            default_col_index = next(
-                                (i for i, o in enumerate(options) if o == target_option), 0
-                            )
-                        st.session_state["collection_selectbox"] = options[default_col_index]
-
                     sel_display  = st.selectbox(
                         "Select a collection", options,
                         key="collection_selectbox",
                     )
-                    selected_col = sel_display.rsplit(" [", 1)[0] if sel_display else None
-
-                    if selected_col:
-                        col_key = df_csv_col[df_csv_col["Collection_Name"] == selected_col]["Collection_Key"].iloc[0]
-                        if st.query_params.get("collection_preview", "") != col_key:
-                            set_search_link({"collection_preview": col_key})
-                    else:
-                        clear_search_link()
-
-                    if not selected_col:
-                        st.write("Pick a collection to see items")
+                    if not sel_display:
+                        st.write("Select a collection to see its profile")
                         return
 
-                    cdf = df_csv_col[df_csv_col["Collection_Name"] == selected_col].copy()
-                    cdf["Date published"] = parse_date_column(cdf["Date published"])
-                    cdf["Date published"] = cdf["Date published"].fillna("")
-                    cdf = sort_by_date(cdf).sort_values(["No date flag","Date published"], ascending=[True,True])
-                    collection_link = cdf["Collection_Link"].iloc[0]
-
-                    with st.expander("Click to expand", expanded=True):
-                        st.markdown(f"#### Collection theme: {selected_col}")
-                        st.write(f"*See the collection in [Zotero]({collection_link})*")
-
-                        # ── Link to full profile ──────────────────────────────
-                        profile_link = f"{BASE_URL}/?collection={col_key}"
-                        st.link_button("📁 View full collection profile", profile_link)
-
-                        # ── Quick stats ───────────────────────────────────────
-                        total_items  = len(cdf)
-                        total_cit    = int(cdf["Citation"].sum()) if "Citation" in cdf.columns else 0
-                        top_type     = cdf["Publication type"].value_counts().idxmax() if total_items else "N/A"
-
-                        qs1, qs2, qs3 = st.columns(3)
-                        qs1.metric("Items", total_items)
-                        qs2.metric("Total citations", total_cit)
-                        qs3.metric("Most common type", top_type)
-
-                        # ── Top 3 authors ──────────────────────────────────────
-                        st.markdown("**Top authors:**")
-                        top_authors = (
-                            cdf["FirstName2"].str.split(", ")
-                            .explode().str.strip()
-                            .apply(_resolve_author)  # ← resolve canonical name
-                            .value_counts().head(3)
-                        )
-                        author_links = []
-                        for author, count in top_authors.items():
-                            slug = author_to_slug(author)
-                            author_links.append(f"[{author}]({BASE_URL}/?author_profile={slug}) ({count})")
-                        st.caption(" | ".join(author_links))
-
-                        # ── 5 most recent publications ────────────────────────
-                        st.markdown("**5 most recent publications:**")
-                        recent = cdf.copy()
-                        recent["_sort_date"] = pd.to_datetime(
-                            recent["Date published"], errors="coerce", utc=True
-                        )
-                        recent = recent.sort_values("_sort_date", ascending=False) \
-                                       .drop(columns=["_sort_date"]).head(5)
-                        reviews_map_col = load_reviews_map()
-                        for i, (_, row) in enumerate(recent.iterrows(), 1):
-                            st.write(
-                                f"{i}) {format_entry(row, include_citation=True, reviews_map=reviews_map_col, base_url=BASE_URL)}"
-                            )
-
-                        st.divider()
-                        st.caption(f"🔗 Shareable link: [{BASE_URL}/?collection_preview={col_key}]({BASE_URL}/?collection_preview={col_key})")
+                    # Open the full profile straight away. The choice is forgotten, so that
+                    # coming back to the search does not jump to the profile again.
+                    selected_col = sel_display.rsplit(" [", 1)[0]
+                    col_key = df_csv_col[df_csv_col["Collection_Name"] == selected_col]["Collection_Key"].iloc[0]
+                    st.session_state.pop("collection_selectbox", None)
+                    st.query_params.from_dict({"collection": col_key})
+                    st.rerun(scope="app")
 
                 search_collection()
 
