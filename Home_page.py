@@ -884,6 +884,29 @@ collection_profile_key = st.query_params.get("collection", "") or st.query_param
 # Only trigger early-exit if it's a known collection key
 # (prevents conflict with search_collection() which also uses ?collection=)
 if collection_profile_key and collection_profile_key in COLLECTION_KEY_MAP:
+    # A collection that is in the side menu opens on its side menu page, so it looks
+    # the same however you get there. The others use the profile view below.
+    side_pages = {
+        "01": "pages/1_Intelligence history.py",
+        "02": "pages/2_Intelligence studies.py",
+        "03": "pages/3_Intelligence analysis.py",
+        "04": "pages/4_Intelligence organisations.py",
+        "05": "pages/5_Intelligence failures.py",
+        "06": "pages/6_Intelligence oversight and ethics.py",
+        "07": "pages/7_Intelligence collection.py",
+        "08": "pages/8_Counterintelligence.py",
+        "09": "pages/9_Covert action.py",
+        "10": "pages/10_Intelligence and cybersphere.py",
+        "14": "pages/11_Global intelligence.py",
+        "98": "pages/12_Special collections.py",
+    }
+    target_key = st.query_params.get("subcollection", "") or collection_profile_key
+    target_name = COLLECTION_KEY_MAP.get(target_key, COLLECTION_KEY_MAP[collection_profile_key])
+    side_page = side_pages.get(target_name[:2])
+    if side_page:
+        whole_page = target_key.endswith("_CONTAINER")
+        st.switch_page(side_page, query_params={} if whole_page else {"collection_id": target_key})
+
     df_dedup_cp, df_duplicated_cp, _, _ = load_data()
 
     if st.button("← Back to search"):
