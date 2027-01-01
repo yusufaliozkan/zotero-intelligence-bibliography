@@ -1083,7 +1083,8 @@ if item_key:
     st.stop()
 
 # ── Author profile page ─────────────────────────────────────────────────────
-author_profile_slug = st.query_params.get("author_profile", "")
+# ("author_preview" is what older shared links use)
+author_profile_slug = st.query_params.get("author_profile", "") or st.query_params.get("author_preview", "")
 
 if author_profile_slug:
     df_dedup_ap, df_duplicated_ap, df_authors_ap, _ = load_data()
@@ -1095,6 +1096,7 @@ if author_profile_slug:
 
     if st.button("← Back to search"):
         st.query_params.clear()
+        st.session_state["search_pills"] = 1      # back to "Search author"
         st.rerun()
 
     if not matched_author:
@@ -1433,9 +1435,7 @@ with tab1:
             }
             qp = st.query_params
 
-            if qp.get("author_preview"):
-                default_pill = 1
-            elif qp.get("collection_preview"):
+            if qp.get("collection_preview"):
                 default_pill = 2
             elif qp.get("type"):
                 default_pill = 3
@@ -1872,99 +1872,25 @@ with tab1:
                     
                 @st.fragment
                 def search_author():
-                    reviews_map    = load_reviews_map()
                     pub_counts     = df_authors["Author_name"].value_counts().to_dict()
                     sorted_authors = sorted(df_authors["Author_name"].unique(),
                                             key=lambda a: pub_counts.get(a, 0), reverse=True)
                     options = [""] + [f"{a} ({pub_counts.get(a,0)})" for a in sorted_authors]
 
-                    # ── Only read from URL on first load ──────────────────────────
-                    if "author_selectbox" not in st.session_state:
-                        default_slug  = st.query_params.get("author_preview", "")
-                        default_index = 0
-                        if default_slug:
-                            matched = slug_to_author(default_slug, [o.split(" (")[0] for o in options if o])
-                            if matched:
-                                default_index = next(
-                                    (i for i, o in enumerate(options) if o.startswith(matched + " (")), 0
-                                )
-                        st.session_state["author_selectbox"] = options[default_index]
-
                     selected_display = st.selectbox(
                         "Select author", options,
                         key="author_selectbox",
                     )
-                    selected_author = selected_display.split(" (")[0] if selected_display else None
-
-                    if not selected_author:
-                        st.write("Select an author to see items")
+                    if not selected_display:
+                        st.write("Select an author to see their profile")
                         return
 
-                    slug = author_to_slug(selected_author)
-
-                    if "report_author_state" not in st.session_state:
-                        st.session_state["report_author_state"] = st.query_params.get("report", "0") == "1"
-
-                    # ── Only update URL if slug has changed ───────────────────────
-                    if st.query_params.get("author_preview", "") != slug:
-                        set_search_link({"author_preview": slug})
-
-                    preview_link = f"{BASE_URL}/?author_preview={slug}"
-                    st.caption(f"🔗 Shareable link: [{preview_link}]({preview_link})")
-
-                    adf = df_authors[df_authors["Author_name"] == selected_author].copy()
-                    adf["Date published"] = parse_date_column(adf["Date published"])
-                    adf["Date published"] = adf["Date published"].fillna("")
-                    adf = sort_by_date(adf).sort_values(["No date flag","Date published"], ascending=[True,True])
-
-                    with st.expander("Click to expand", expanded=True):
-                        st.subheader(f"Publications by {selected_author}", anchor=False, divider="blue")
-                        st.write("*This database **may not show** all research outputs of the author.*")
-
-                        profile_link = f"{BASE_URL}/?author_profile={slug}"
-                        st.link_button("👤 View full profile", profile_link)
-
-                        # ── Quick stats ──────────────────────────────────────────────────────
-                        total_pubs   = len(adf)
-                        total_cit    = int(adf["Citation"].sum()) if "Citation" in adf.columns else 0
-                        top_type     = adf["Publication type"].value_counts().idxmax() if total_pubs else "N/A"
-
-                        qs1, qs2, qs3 = st.columns(3)
-                        qs1.metric("Publications", total_pubs)
-                        qs2.metric("Total citations", total_cit)
-                        qs3.metric("Most common type", top_type)
-
-                        # ── Top 3 themes ─────────────────────────────────────────────────────
-                        st.markdown("**Top themes:**")
-                        fdc  = pd.merge(df_duplicated, adf[["Zotero link"]], on="Zotero link")
-                        fdc  = fdc[["Zotero link", "Collection_Key", "Collection_Name", "Collection_Link"]]
-                        fdc2 = fdc["Collection_Name"].value_counts().reset_index().head(4)
-                        fdc2.columns = ["Collection_Name", "Number_of_Items"]
-                        fdc2 = fdc2[fdc2["Collection_Name"] != "01 Intelligence history"].head(3)
-                        fdc  = pd.merge(fdc2, fdc, on="Collection_Name", how="left") \
-                                .drop_duplicates("Collection_Name").reset_index(drop=True)
-                        fdc["Collection_Name"] = fdc["Collection_Name"].apply(remove_numbers)
-                        theme_links = []
-                        for _, row in fdc.iterrows():
-                            col_key = str(row.get("Collection_Key", "")).strip()
-                            app_link = f"{BASE_URL}/?collection={col_key}" if col_key else row['Collection_Link']
-                            theme_links.append(f"[{row['Collection_Name']}]({app_link})")
-                        st.caption(" | ".join(theme_links))
-
-                        # ── 5 most recent publications ───────────────────────────────────────
-                        st.markdown("**5 most recent publications:**")
-                        recent = adf.copy()
-                        recent["_sort_date"] = pd.to_datetime(
-                            recent["Date published"], errors="coerce", utc=True
-                        )
-                        recent = recent.sort_values("_sort_date", ascending=False) \
-                                    .drop(columns=["_sort_date"]).head(5)
-                        for i, (_, row) in enumerate(recent.iterrows(), 1):
-                            st.write(
-                                f"{i}) {format_entry(row, include_citation=True, reviews_map=reviews_map, base_url=BASE_URL)}"
-                            )
-
-                        st.divider()
+                    # Open the full profile straight away. The choice is forgotten, so that
+                    # coming back to the search does not jump to the profile again.
+                    slug = author_to_slug(selected_display.rsplit(" (", 1)[0])
+                    st.session_state.pop("author_selectbox", None)
+                    st.query_params.from_dict({"author_profile": slug})
+                    st.rerun(scope="app")
 
                 search_author()
 
