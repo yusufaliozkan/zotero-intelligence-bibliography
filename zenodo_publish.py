@@ -130,6 +130,23 @@ def next_version(old):
     return f"{match[1]}{int(match[2]) + 1}" if match else None
 
 
+# Entries picked from Zenodo's lists. It adds titles, icons and so on when it shows them,
+# but accepts only the id back.
+LIST_ENTRIES = {"resource_type", "relation_type", "role", "type", "languages", "rights",
+                "affiliations", "subjects", "funder", "award"}
+
+
+def ids_only(value, key=None):
+    """A copy of a record's description without the display details Zenodo adds to it."""
+    if isinstance(value, list):
+        return [ids_only(v, key) for v in value]
+    if not isinstance(value, dict):
+        return value
+    if key in LIST_ENTRIES and value.get("id"):
+        return {"id": value["id"]}
+    return {k: ids_only(v, k) for k, v in value.items()}
+
+
 def send_file(base, name, data, token):
     """Put one file into the draft, replacing whatever is there under that name."""
     there = [e["key"] for e in call("GET", f"{base}/files", token).json().get("entries", [])]
@@ -176,7 +193,7 @@ def upload(latest_id, files, token, publish):
     # number. Taking it from there (not from the draft) also repairs a draft that lost fields.
     last = call("GET", f"{api}/{latest_id}", token, headers=RDM).json()
     current = call("GET", base, token, headers=RDM).json()
-    body = {"metadata": last["metadata"], "custom_fields": last.get("custom_fields", {}),
+    body = {"metadata": ids_only(last["metadata"]), "custom_fields": last.get("custom_fields", {}),
             "access": {k: v for k, v in last.get("access", {}).items() if k in ("record", "files", "embargo")},
             "pids": current.get("pids", {}),      # keeps a DOI already reserved for the draft
             "files": {"enabled": True}}
