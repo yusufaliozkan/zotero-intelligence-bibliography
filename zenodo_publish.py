@@ -38,6 +38,9 @@ SHEETS = {                      # file name on Zenodo: sheet tab (the gid in its
 # Zenodo's firewall can refuse (403, "unusual traffic") scripts that do not say who they are
 USER_AGENT = "IntelArchive-Publisher/1.0 (+https://github.com/yusufaliozkan/zotero-intelligence-bibliography)"
 SMALLEST_ALLOWED = 0.8          # compared with the same file in the last version
+# Without this, Zenodo describes a record in its old format. Saving that back empties the
+# resource type, creators and other fields, and the record then cannot be published.
+RDM = {"Accept": "application/vnd.inveniordm.v1+json"}
 
 
 class Stop(Exception):
@@ -169,20 +172,26 @@ def upload(latest_id, files, token, publish):
     if wrong:
         raise Stop(f"Not published. These files are missing or incomplete in the draft: {', '.join(wrong)}. Run again.")
 
-    # Send the existing description back unchanged, apart from the date and version number
-    record = call("GET", base, token).json()
-    body = {key: record[key] for key in ("access", "metadata", "custom_fields") if key in record}
-    body["files"] = {"enabled": True}      # not the file totals Zenodo adds, only the setting
+    # Copy the description from the last published version, changing only the date and version
+    # number. Taking it from there (not from the draft) also repairs a draft that lost fields.
+    last = call("GET", f"{api}/{latest_id}", token, headers=RDM).json()
+    current = call("GET", base, token, headers=RDM).json()
+    body = {"metadata": last["metadata"], "custom_fields": last.get("custom_fields", {}),
+            "access": {k: v for k, v in last.get("access", {}).items() if k in ("record", "files", "embargo")},
+            "pids": current.get("pids", {}),      # keeps a DOI already reserved for the draft
+            "files": {"enabled": True}}
     body["metadata"]["publication_date"] = datetime.date.today().isoformat()
-    previous = call("GET", f"{api}/{latest_id}", token).json()["metadata"].get("version")
-    version = next_version(previous)
+    version = next_version(body["metadata"].get("version"))
     if version:
         body["metadata"]["version"] = version
+    edit_by_hand = (f"All the files are in the draft, but its description could not be saved. Open "
+                    f"{ZENODO}/uploads/{draft['id']}, fill in what is missing and press Publish.")
     try:
-        call("PUT", base, token, json=body)
+        saved = call("PUT", base, token, json=body, headers=RDM).json()
     except Stop as e:
-        raise Stop(f"All the files are in the draft, but its date could not be set. Do not run again: open "
-                   f"{ZENODO}/uploads/{draft['id']}, set the publication date to today and press Publish.\n{e}")
+        raise Stop(f"{edit_by_hand}\n{e}")
+    if saved.get("errors"):       # Zenodo saves a faulty draft without complaint, and lists the faults
+        raise Stop(f"{edit_by_hand}\n{saved['errors']}")
 
     if not publish:
         print(f"\nThe draft is ready. Review it and press Publish:\n"
